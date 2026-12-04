@@ -1,183 +1,140 @@
-# EFREI – Real-Time Urban Mobility Intelligence
+# ⚡ Voltaire — Real-Time Urban Mobility Intelligence
 
-**Classe : DE2 | Matière : Intégration et déploiement continu | Projet individuel**
+> Projet individuel — EFREI M2 DE2, *Intégration continue et déploiement continu*.
+> Construit à partir du [starter kit EFREI](https://github.com/Santoudllo/efrei-real-time-urban-mobility-starter)
+> (clients GBFS/Open-Meteo repris, adaptés et réécrits : voir [Code réutilisé](#code-réutilisé)).
 
-Ce dépôt fournit un point de départ commun pour le projet *Real-Time Urban Mobility Intelligence*. Il contient deux clients Python permettant de vérifier l'accès aux sources de données publiques Dott GBFS et Open-Meteo, ainsi qu'un programme de démonstration.
+Voltaire supervise en temps réel la flotte de vélos électriques **Dott à Paris** : il collecte le
+flux GBFS public toutes les 5 minutes (le `ttl` publié par l'opérateur), l'enrichit avec la météo
+Open-Meteo, garde l'état courant dans **PostgreSQL** et l'historique dans un cluster **Cassandra
+RF=3**, et l'expose dans un tableau de bord **React** qui répond à une question opérationnelle :
+*quels vélos recharger, et dans quel ordre ?*
 
-> Le Starter Kit n'est pas la solution du projet. Vous devez concevoir et développer le pipeline Data, les stockages, le backend, le frontend, les tests, la chaîne CI/CD, les images Docker, le déploiement Kubernetes et le monitoring. Le cahier des charges détaillé sera fourni séparément.
+Toute la chaîne est industrialisée : un push sur `dev` déclenche **Jenkins** (lint, tests,
+**SonarQube** + Quality Gate bloquant), construit et publie les images sur **Docker Hub**
+(tag `<version>-<commit>`), les déploie sur **K3s** (VPS) puis vérifie le déploiement, avec retour
+arrière automatique. **Prometheus/Grafana** supervisent le tout.
 
-## 1. Contexte
+## Ce qui le rend particulier
 
-Une entreprise de mobilité souhaite superviser une flotte de vélos électriques à Paris. Les données doivent être collectées, contrôlées, historisées et exposées dans une application Web de supervision.
+- 🔋 **Tournée de recharge suggérée** — la ville est découpée en cellules de ~550 m classées par
+  `critiques + ½ faibles` ; le top 10 est dessiné sur la carte et cliquable.
+- 🌧️ **Disponibilité vs pluie** — l'historique Cassandra croise la flotte et la météo de chaque collecte.
+- 🧪 **Rapport qualité par collecte** — chaque ingestion consigne les lignes rejetées par motif
+  (coordonnées, statut, batterie hors bornes, date future…), visible via l'API et Grafana.
+- 🕰️ **Historique par vélo** — clic sur un point de la carte ⇒ courbe de batterie sur 24 h (Cassandra).
+- 🛟 **Pannes partielles assumées** — Cassandra ou la météo tombent ? la collecte passe en `partial`
+  et le dashboard reste à jour ; le flux Dott tombe ? l'état précédent est conservé.
+- 🔬 **Banc de cohérence intégré** — `voltaire lab` mesure ONE/QUORUM/ALL depuis l'intérieur du
+  cluster ; un script rejoue les 5 scénarios de panne et génère le rapport, y compris une
+  **lecture périmée provoquée puis réparée**.
 
-Vous devez transformer ce socle en une plateforme Full-Stack Data & DevOps :
-- ingestion et transformation des données ;
-- stockage PostgreSQL et Cassandra ;
-- API backend avec FastAPI ;
-- application de supervision interactive : Python (Streamlit) ou JavaScript (React) au choix ;
+## Architecture
 
-- tests et qualité logicielle avec SonarQube ;
-- CI/CD avec Jenkins et GitHub ;
-- images Docker publiées sur Docker Hub ;
-- déploiement Kubernetes sur Minikube ;
-- monitoring Prometheus et Grafana.
+```mermaid
+flowchart LR
+  DOTT[Dott GBFS] & METEO[Open-Meteo] --> COL[CronJob collecteur<br/>ETL pandas]
+  COL --> PG[(PostgreSQL<br/>état courant)]
+  COL --> CA[(Cassandra x3<br/>RF=3, historique)]
+  PG & CA --> API[FastAPI x2] --> DASH[Dashboard React<br/>nginx x2]
+  API -. /metrics .-> PROM[Prometheus] --> GRAF[Grafana]
+```
 
-## 2. Sources de données
+Détails : [docs/architecture.md](docs/architecture.md).
 
-### Dott – GBFS
-- Flux de découverte : https://gbfs.api.ridedott.com/public/v2/paris/gbfs.json
-- Flux véhicules : `free_bike_status`
-- Flux stations/points virtuels : `station_information` et `station_status`
-- Documentation du standard : https://gbfs.org/
+| Domaine | Technologies |
+|---|---|
+| Collecte & ETL | Python 3.12, requests (relances), Pandas |
+| Stockage | PostgreSQL 17, Cassandra 4.1 (StatefulSet 3 nœuds, `NetworkTopologyStrategy` RF=3) |
+| Backend | FastAPI, prometheus-client |
+| Dashboard | React 19, Recharts, React Leaflet (Vite, Vitest) |
+| Qualité | pytest + coverage, Vitest, ruff, SonarQube (Quality Gate `voltaire-gate`) |
+| CI/CD | Jenkins (Jenkinsfile déclaratif), Docker, Docker Hub |
+| Déploiement | K3s sur VPS, manifests Kustomize, Traefik |
+| Supervision | Prometheus, kube-state-metrics, cAdvisor, Grafana |
 
-Le flux est public et ne nécessite pas de clé API au moment de la préparation du Starter Kit. Sa disponibilité, ses champs et ses conditions d'accès peuvent évoluer. Vous devez gérer les erreurs et vérifier les données reçues.
+## Démarrage rapide (local)
 
-**Important :** dans les données Dott observées pendant la préparation, `station_information` et `station_status` décrivent notamment des points virtuels et ne doivent pas être interprétés automatiquement comme des stations physiques avec des vélos en station. Le flux `free_bike_status` est la source principale pour les véhicules géolocalisés.
-
-### Open-Meteo
-- Documentation : https://open-meteo.com/en/docs
-- API actuelle : https://api.open-meteo.com/v1/forecast
-
-L'accès public de base ne nécessite pas de clé API, sous réserve des conditions d'utilisation et limites applicables. Respecter les conditions de licence et d'attribution.
-
-## 3. Choix technologique du tableau de bord
-
-Le développement du tableau de bord est obligatoire, mais le choix de la technologie est libre entre deux options.
-
-### Option A – Python
-
-- Streamlit : interface et composants interactifs ;
-- Pandas : manipulation des données ;
-- Plotly : graphiques interactifs ;
-- Folium ou PyDeck : cartographie interactive.
-
-### Option B – JavaScript
-
-- React : interface utilisateur ;
-- JavaScript : langage de développement (TypeScript facultatif) ;
-- Recharts : graphiques interactifs ;
-- React Leaflet : cartographie interactive.
-
-Les deux options sont équivalentes dans l'évaluation. Vous choisissez une seule technologie.
-
-Dans les deux cas, le tableau de bord doit consommer les données du backend FastAPI et respecter les mêmes exigences fonctionnelles : KPI, graphiques, carte interactive, filtres et actualisation des données.
-
-### Prérequis
-
-- Python 3.11 ou supérieur recommandé ;
-- Git ;
-- Connexion Internet ;
-- VS Code ou autre éditeur ;
-- Node.js uniquement si vous choisissez React.
-
-
-
-## 4. Démarrage rapide
-
-### Linux / macOS
+Prérequis : Docker, [uv](https://docs.astral.sh/uv/), Node.js 24.
 
 ```bash
-git clone <URL_DU_DEPOT_FORK>
-cd efrei-real-time-urban-mobility-starter
-
-python3 -m venv .venv
-source .venv/bin/activate
-
-pip install -r requirements.txt
-python -m starter.main
+cp .env.example .env        # renseigner POSTGRES_PASSWORD
+docker compose up --build   # PostgreSQL, Cassandra (1 nœud), init, API, collecteur, dashboard
 ```
 
-### Windows PowerShell
+- dashboard : http://localhost:8080 — API : http://localhost:8000/api/docs
+- la première collecte a lieu dès que le schéma est créé (~1 min), puis toutes les 5 minutes.
 
-```powershell
-git clone <URL_DU_DEPOT_FORK>
-cd efrei-real-time-urban-mobility-starter
+Développement :
 
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-
-pip install -r requirements.txt
-python -m starter.main
+```bash
+uv sync                                  # dépendances Python (lockfile)
+uv run pytest --cov                      # tests backend + couverture (seuil 80 %)
+uv run ruff check src tests              # lint
+cd frontend && npm ci && npm run dev     # dashboard sur :5173, /api relayé vers :8000
+npx vitest run --coverage                # tests frontend
 ```
 
-Le programme doit afficher un aperçu des véhicules Dott et les conditions météo actuelles de Paris.
+## Variables d'environnement
 
-## 5. Structure du dépôt
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `POSTGRES_HOST` / `PORT` / `DB` / `USER` | `localhost` / `5432` / `voltaire` / `voltaire` | connexion PostgreSQL |
+| `POSTGRES_PASSWORD` | **aucun** | secret (`.env` local, Secret K8s `voltaire-secrets`) |
+| `CASSANDRA_HOSTS` | `localhost` | points de contact, séparés par des virgules |
+| `CASSANDRA_DC` / `CASSANDRA_RF` | `dc1` / `3` | datacenter local et facteur de réplication du keyspace |
+| `CASSANDRA_VEHICLE_TTL_DAYS` | `7` | rétention de l'historique par véhicule |
+| `WEATHER_LATITUDE` / `LONGITUDE` | `48.8566` / `2.3522` | point météo |
+| `STALE_AFTER_MINUTES` | `90` | âge au-delà duquel une remontée est « périmée » |
+| `ZONE_CELL_DEG` | `0.005` | taille des cellules de zones de recharge |
+| `LOG_LEVEL` | `INFO` | journalisation |
 
-```text
-starter/
-  api/
-    dott_api.py
-    weather_api.py
-  main.py
-data/
-  sample.json
-frontend/
-backend/
-data_pipeline/
-database/
-tests/
-k8s/
-monitoring/
-docs/
-```
+## API
 
-Les dossiers `frontend`, `backend`, `data_pipeline`, `database`, `tests`, `k8s` et `monitoring` contiennent des points de repère : ils sont à compléter par vos soins.
+Documentation interactive : `/api/docs`. Tous les endpoints de flotte acceptent les filtres
+`battery_min`, `battery_max` (exclu), `range_min_km`, `availability` (`all`/`available`/`unavailable`),
+`vehicle_type`. Erreurs homogènes : `{"error": {"code", "message", "details?"}}`.
 
-## 6. Données d'exemple
+| Endpoint | Source | Rôle |
+|---|---|---|
+| `GET /api/health`, `/api/health/live` | PG, Cassandra | readiness (503 si PG down) / liveness ; renvoie le tag de build |
+| `GET /api/overview` | PG | KPI + distributions + statuts + zones en un appel (dashboard) |
+| `GET /api/kpis`, `/api/stats/{battery,range,status}`, `/api/zones/recharge` | PG | indicateurs unitaires |
+| `GET /api/vehicles`, `/api/vehicles/{id}` | PG | véhicules filtrés (batterie croissante), fiche |
+| `GET /api/vehicles/{id}/history?hours=24` | Cassandra | historique d'un véhicule |
+| `GET /api/timeseries/fleet?period=1h\|6h\|24h\|7d` | Cassandra | évolution flotte + météo |
+| `GET /api/ingestion/latest`, `/api/ingestion/runs` | PG | dernière collecte, journal, rapport qualité |
+| `GET /api/vehicle-types` | PG | référentiel |
+| `GET /metrics` | — | métriques Prometheus |
 
-`data/sample.json` contient un petit jeu **fictif** servant à comprendre la structure possible des données. Il ne doit pas être présenté comme un relevé réel de l'API.
+Cas d'usage « véhicules < 20 % » : bouton **Batterie < 20 %** du dashboard, ou
+`GET /api/vehicles?battery_max=20`.
 
-Les données réelles doivent être récupérées depuis les sources API. Pour le développement, vous pouvez également utiliser des fixtures de test contrôlées.
+## Documentation
 
-## 7. Repères de qualité des données
+| Document | Contenu |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | composants, rôle de chaque base, organisation du dépôt, choix |
+| [docs/etl.md](docs/etl.md) | structure réelle des sources, règles de nettoyage, résilience |
+| [docs/qualite.md](docs/qualite.md) | tests, couverture, exclusions justifiées, Quality Gate |
+| [docs/jenkins.md](docs/jenkins.md) | plateforme CI, credentials requis, étapes du pipeline |
+| [docs/deploiement.md](docs/deploiement.md) | VPS K3s, déploiement, mise à jour, **rollback** |
+| [docs/cassandra.md](docs/cassandra.md) | keyspace RF=3, topologie, RF vs CL, protocole et résultats des tests |
+| [docs/monitoring.md](docs/monitoring.md) | métriques, dashboard Grafana, alertes |
 
-Pour les véhicules, examiner notamment :
-- `bike_id` : identifiant du véhicule ;
-- `vehicle_type_id` : type de véhicule ;
-- `lat`, `lon` : coordonnées ;
-- `current_fuel_percent` : valeur d'énergie/carburant fournie par le flux ;
-- `current_range_meters` : autonomie estimée en mètres ;
-- `is_disabled`, `is_reserved` : indicateurs d'état ;
-- `last_reported` : date de dernière remontée.
+## Livrables
 
-Ne pas supposer que toutes les valeurs sont présentes, valides ou actualisées. Contrôler les bornes, les valeurs nulles, les doublons et la fraîcheur des données.
+| Livrable | Où |
+|---|---|
+| Images Docker Hub | `docker.io/<DOCKERHUB_USER>/voltaire-api`, `docker.io/<DOCKERHUB_USER>/voltaire-dashboard` (tags `<version>-<commit>` + `latest`) |
+| Démo | `http://<IP_VPS>/` (dashboard), `/api/docs`, `/grafana/` |
+| Preuves | captures Jenkins / SonarQube / Grafana et rapports `docs/cassandra/resultats-*.md` |
 
-Conversions courantes à vérifier :
-- pourcentage : `current_fuel_percent * 100` si la valeur source est comprise entre 0 et 1 ;
-- autonomie en km : `current_range_meters / 1000`.
+## Code réutilisé
 
-La notion de « disponible » doit être définie et définie et documentée par vos soins. La combinaison `not is_disabled and not is_reserved` est une règle métier simplifiée, pas une garantie de disponibilité commerciale.
-
-## 8. Règles de travail
-
-- Travail individuel.
-- Vous travaillez sur votre fork et votre propre dépôt.
-- Ne jamais committer de mot de passe, token, clé ou fichier `.env`.
-- Documenter les choix d'architecture.
-- Les données affichées dans l'application doivent provenir du backend et des bases de données, pas de valeurs codées en dur.
-- Respecter les limites et conditions d'utilisation des API publiques.
-
-## 9. Documentation complémentaire
-
-- Dott / GBFS : https://gbfs.org/
-- Open-Meteo : https://open-meteo.com/en/docs
-- FastAPI : https://fastapi.tiangolo.com/
-- Streamlit : https://docs.streamlit.io/
-- Plotly : https://plotly.com/python/
-- Folium : https://python-visualization.github.io/folium/
-- React : https://react.dev/
-- Recharts : https://recharts.org/
-- React Leaflet : https://react-leaflet.js.org/
-- PostgreSQL : https://www.postgresql.org/docs/
-- Apache Cassandra : https://cassandra.apache.org/doc/
-- Jenkins : https://www.jenkins.io/doc/
-- SonarQube : https://docs.sonarsource.com/
-- Docker : https://docs.docker.com/
-- Kubernetes : https://kubernetes.io/docs/
-- Prometheus : https://prometheus.io/docs/
-- Grafana : https://grafana.com/docs/
-
----
-
-**EFREI – Starter Kit pédagogique.** Le sujet détaillé, les critères d'acceptation, les livrables et le barème seront communiqués dans le cahier des charges du TP.
+- `src/voltaire/sources/` reprend la logique des clients `starter/api/dott_api.py` et
+  `weather_api.py` du starter kit EFREI (découverte multilingue GBFS, paramètres Open-Meteo),
+  réécrite en classes injectables avec relances HTTP, lecture du `ttl` et du référentiel
+  `vehicle_types`.
+- `data/sample.json` (données **fictives** du starter) sert uniquement de fixture de test.
+- Fond de carte © contributeurs OpenStreetMap ; données Dott (GBFS) et Open-Meteo (CC BY 4.0).
