@@ -60,6 +60,15 @@ export default function FilterBar({ filters, vehicleTypes, onChange }) {
         </label>
       </div>
 
+      <label className="field" title="Dott ne publie que les vélos louables : « indisponibles » est vide par construction">
+        <span>Disponibilité</span>
+        <select value={filters.availability} onChange={set("availability")} aria-label="Disponibilité">
+          <option value="all">Toutes</option>
+          <option value="available">Disponibles (estimées)</option>
+          <option value="unavailable">Indisponibles · non publiés</option>
+        </select>
+      </label>
+
       <label className="field">
         <span>Type</span>
         <select value={filters.vehicleType} onChange={set("vehicleType")} aria-label="Type de véhicule">

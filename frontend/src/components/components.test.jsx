@@ -117,7 +117,7 @@ describe("FilterBar", () => {
     expect(onChange).toHaveBeenLastCalledWith({ ...critical, batteryMax: 100 });
   });
 
-  it("propage curseurs, type, période et réinitialisation", async () => {
+  it("propage curseurs, disponibilité, type, période et réinitialisation", async () => {
     const onChange = vi.fn();
     const filters = { ...DEFAULT_FILTERS, rangeMinKm: 10 };
     render(<FilterBar filters={filters} vehicleTypes={types} onChange={onChange} />);
@@ -125,7 +125,8 @@ describe("FilterBar", () => {
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, batteryMin: 30 });
     fireEvent.change(screen.getByLabelText("Autonomie minimum"), { target: { value: "15" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, rangeMinKm: 15 });
-    expect(screen.queryByRole("radio", { name: "Indisponibles" })).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText("Disponibilité"), "available");
+    expect(onChange).toHaveBeenLastCalledWith({ ...filters, availability: "available" });
     await userEvent.selectOptions(screen.getByLabelText("Type de véhicule"), "dott_bicycle");
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, vehicleType: "dott_bicycle" });
     await userEvent.selectOptions(screen.getByLabelText("Période"), "7d");
