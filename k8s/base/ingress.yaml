@@ -1,0 +1,16 @@
+# Exposé par Traefik (fourni par K3s) sur l'IP publique du VPS : http://<IP>/
+# L'API reste joignable via le dashboard (/api/* relayé par nginx).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: voltaire
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: voltaire-dashboard
+                port: {name: http}

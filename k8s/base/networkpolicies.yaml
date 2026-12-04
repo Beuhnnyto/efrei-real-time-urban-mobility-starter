@@ -1,0 +1,55 @@
+# Moindre privilège réseau sur les bases (appliqué par le contrôleur NetworkPolicy de K3s).
+# Cassandra n'a pas d'authentification activée : seul l'applicatif peut la joindre.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cassandra-access
+spec:
+  podSelector:
+    matchLabels: {app: cassandra}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: voltaire-api}}
+        - podSelector: {matchLabels: {app: voltaire-collector}}
+      ports:
+        - {port: 9042, protocol: TCP}
+    - from:
+        - podSelector: {matchLabels: {app: cassandra}}
+      ports:
+        - {port: 7000, protocol: TCP}
+        - {port: 9042, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-access
+spec:
+  podSelector:
+    matchLabels: {app: postgres}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: voltaire-api}}
+        - podSelector: {matchLabels: {app: voltaire-collector}}
+      ports:
+        - {port: 5432, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-access
+spec:
+  podSelector:
+    matchLabels: {app: voltaire-api}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: voltaire-dashboard}}
+      ports:
+        - {port: 8000, protocol: TCP}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: voltaire-monitoring}
+      ports:
+        - {port: 8000, protocol: TCP}

@@ -1,0 +1,55 @@
+groups:
+  - name: voltaire
+    rules:
+      - alert: VoltaireApiDown
+        expr: sum(up{job="kubernetes-pods", app="voltaire-api"}) == 0 or absent(up{app="voltaire-api"})
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Aucune instance de l'API Voltaire ne répond aux scrapes
+
+      - alert: VoltaireIngestionStale
+        expr: max(voltaire_last_ingestion_age_seconds) > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Pas de collecte réussie depuis {{ $value | humanizeDuration }}"
+
+      - alert: VoltaireHighErrorRate
+        expr: |
+          sum(rate(voltaire_http_requests_total{status=~"5.."}[5m]))
+            / clamp_min(sum(rate(voltaire_http_requests_total[5m])), 1e-9) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Plus de 5 % de réponses 5xx sur l'API
+
+      - alert: CassandraNodeDown
+        expr: min by (address) (voltaire_cassandra_node_up) == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "Nœud Cassandra {{ $labels.address }} vu DOWN par le driver"
+
+      - alert: CassandraReplicasNotReady
+        expr: kube_statefulset_status_replicas_ready{statefulset="cassandra"} < 3
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "Seulement {{ $value }}/3 nœuds Cassandra prêts (QUORUM menacé si < 2)"
+
+      - alert: PodNotReady
+        expr: sum by (namespace, pod) (kube_pod_status_ready{namespace="voltaire", condition="false"}) > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Pod {{ $labels.pod }} non prêt depuis 5 min"
+
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          max by (pod, container) (container_memory_working_set_bytes{namespace="voltaire", container!=""})
+            / max by (pod, container) (kube_pod_container_resource_limits{namespace="voltaire", resource="memory"}) > 0.9
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.pod }}/{{ $labels.container }} utilise plus de 90 % de sa limite mémoire"

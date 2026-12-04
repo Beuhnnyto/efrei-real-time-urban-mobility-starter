@@ -1,0 +1,9 @@
+# Déploiement cible : K3s mono-nœud sur VPS.
+# Les images (registre + tag <version>-<commit>) ne sont PAS figées ici :
+# scripts/deploy.sh génère un kustomization qui référence ce dossier et
+# réécrit les noms logiques `voltaire-api` / `voltaire-dashboard`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ../../monitoring

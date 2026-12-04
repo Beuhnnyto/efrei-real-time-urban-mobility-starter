@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: voltaire-api
+  labels: {app: voltaire-api}
+spec:
+  selector: {app: voltaire-api}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: voltaire-api
+  labels: {app: voltaire-api}
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels: {app: voltaire-api}
+  template:
+    metadata:
+      labels: {app: voltaire-api}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8000"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # Migrations idempotentes ; au premier déploiement on attend Cassandra (~5 min max)
+        - name: init-db
+          image: voltaire-api
+          args: ["init-db", "--retries", "30", "--delay", "10", "--cassandra-optional"]
+          envFrom:
+            - configMapRef: {name: voltaire-config}
+            - secretRef: {name: voltaire-secrets}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      containers:
+        - name: api
+          image: voltaire-api
+          args: ["api", "--port", "8000"]
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef: {name: voltaire-config}
+            - secretRef: {name: voltaire-secrets}
+          startupProbe:
+            httpGet: {path: /api/health/live, port: http}
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: {path: /api/health/live, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 3
+          readinessProbe:
+            # 503 si PostgreSQL est injoignable : le pod sort du Service
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

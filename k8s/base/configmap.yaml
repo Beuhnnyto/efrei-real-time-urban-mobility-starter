@@ -1,0 +1,22 @@
+# Configuration non sensible. Le mot de passe PostgreSQL vit dans le Secret
+# `voltaire-secrets`, créé hors Git (scripts/create-secrets.sh ou Jenkins).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: voltaire-config
+data:
+  LOG_LEVEL: INFO
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: voltaire
+  POSTGRES_USER: voltaire
+  # Les 3 membres du StatefulSet, résolus via le Service headless
+  CASSANDRA_HOSTS: cassandra-0.cassandra,cassandra-1.cassandra,cassandra-2.cassandra
+  CASSANDRA_DC: dc1
+  CASSANDRA_RF: "3"
+  CASSANDRA_KEYSPACE: voltaire
+  CASSANDRA_VEHICLE_TTL_DAYS: "7"
+  WEATHER_LATITUDE: "48.8566"
+  WEATHER_LONGITUDE: "2.3522"
+  STALE_AFTER_MINUTES: "90"
+  ZONE_CELL_DEG: "0.005"

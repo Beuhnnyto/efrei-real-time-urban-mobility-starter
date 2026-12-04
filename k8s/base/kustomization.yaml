@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: voltaire
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: voltaire
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - postgres.yaml
+  - cassandra.yaml
+  - api.yaml
+  - collector.yaml
+  - dashboard.yaml
+  - ingress.yaml
+  - networkpolicies.yaml
+# Les noms d'images sont réécrits par l'overlay / le Jenkinsfile (registre + tag du commit)
+images:
+  - name: voltaire-api
+    newTag: dev
+  - name: voltaire-dashboard
+    newTag: dev
