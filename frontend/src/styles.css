@@ -82,7 +82,7 @@ main.is-refreshing { opacity: 0.6; transition: opacity 220ms 140ms; }
 .btn-ghost { border-color: transparent; color: var(--ink2); }
 .btn-critical { border-color: color-mix(in srgb, var(--critical) 45%, var(--rule)); color: var(--critical-text); font-weight: 600; }
 .btn-critical:hover:not(:disabled) { border-color: var(--critical); background: var(--critical-tint); }
-.btn-critical.is-active { background: var(--critical); border-color: var(--critical); color: var(--card); }
+.btn-critical.is-active, .btn-critical.is-active:hover:not(:disabled) { background: var(--critical-text); border-color: var(--critical-text); color: var(--card); }
 .refresh-icon { flex: none; }
 .filters-toggle { display: none; }
 /* Icône seule sur grand écran (la barre tient sur une ligne), libellé visible sur mobile */
