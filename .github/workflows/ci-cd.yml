@@ -78,7 +78,8 @@ jobs:
           curl -s localhost:9000/api/system/status
       - name: Créer la Quality Gate « voltaire-gate » et un token
         run: |
-          PW="ci-$(openssl rand -hex 12)"
+          # Politique SonarQube : ≥ 12 caractères, majuscule, minuscule, chiffre et caractère spécial
+          PW="Ci-$(openssl rand -hex 12)-Aa1!"
           curl -fsS -u admin:admin -X POST localhost:9000/api/users/change_password \
             -d login=admin -d previousPassword=admin -d "password=$PW"
           TOKEN=$(curl -fsS -u "admin:$PW" -X POST localhost:9000/api/user_tokens/generate -d name=ci \
@@ -96,7 +97,7 @@ jobs:
             -Dsonar.projectVersion="$VERSION-${GITHUB_SHA::7}" \
             -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=600
       - name: Résumé de la Quality Gate
-        if: always()
+        if: always() && env.SONAR_TOKEN != ''
         run: |
           curl -s -H "Authorization: Bearer $SONAR_TOKEN" \
             "localhost:9000/api/qualitygates/project_status?projectKey=voltaire-urban-mobility" \
