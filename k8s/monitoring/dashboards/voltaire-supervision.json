@@ -255,7 +255,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum(kube_pod_status_ready{namespace=\"voltaire\",condition=\"false\"}) or vector(0)",
+          "expr": "sum(kube_pod_status_ready{namespace=\"voltaire\",condition=\"false\"} * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{namespace=\"voltaire\",phase=\"Running\"}) == 1)) or vector(0)",
           "legendFormat": ""
         }
       ],

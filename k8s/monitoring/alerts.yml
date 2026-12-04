@@ -39,7 +39,11 @@ groups:
           summary: "Seulement {{ $value }}/3 nœuds Cassandra prêts (QUORUM menacé si < 2)"
 
       - alert: PodNotReady
-        expr: sum by (namespace, pod) (kube_pod_status_ready{namespace="voltaire", condition="false"}) > 0
+        # Restreint aux pods Running : les pods terminés des Jobs de collecte sont « non prêts » par nature
+        expr: |
+          sum by (namespace, pod) (kube_pod_status_ready{namespace="voltaire", condition="false"})
+            * on (namespace, pod) group_left () (max by (namespace, pod) (kube_pod_status_phase{namespace="voltaire", phase="Running"}) == 1)
+            > 0
         for: 5m
         labels: {severity: warning}
         annotations:
