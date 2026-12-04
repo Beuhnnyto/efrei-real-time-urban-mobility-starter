@@ -138,7 +138,7 @@ Cas d'usage « véhicules < 20 % » : bouton **Batterie < 20 %** du dashboard, o
 |---|---|
 | Images Docker Hub | `docker.io/<DOCKERHUB_USER>/voltaire-api`, `docker.io/<DOCKERHUB_USER>/voltaire-dashboard` (tags `<version>-<commit>` + `latest`) |
 | Démo | VPS sans port public : `VPS=deploy@<IP> scripts/tunnel.sh` → dashboard http://localhost:8080 (`/api/docs`), Grafana http://localhost:3000 |
-| Preuves | captures Jenkins / SonarQube / Grafana et rapports `docs/cassandra/resultats-*.md` |
+| Preuves | [`docs/captures/`](docs/captures/) (dashboard sur le VPS, OpenAPI, SonarQube Quality Gate, Prometheus, état K8s/Cassandra) et rapports `docs/cassandra/resultats-*.md` |
 
 ## Code réutilisé
 

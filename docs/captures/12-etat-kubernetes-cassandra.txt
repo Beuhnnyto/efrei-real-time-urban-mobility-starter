@@ -1,0 +1,69 @@
+# État du cluster K3s du VPS — 2026-12-04 15:42 CET
+
+$ kubectl get nodes -o wide
+NAME           STATUS   ROLES           AGE     VERSION        INTERNAL-IP     EXTERNAL-IP   OS-IMAGE             KERNEL-VERSION             CONTAINER-RUNTIME
+vps-251f2714   Ready    control-plane   4h44m   v1.36.7+k3s1   147.79.21.105   <none>        Ubuntu 24.04.3 LTS   6.8.0-90-generic (amd64)   containerd://2.3.7-k3s1.36
+
+$ kubectl -n voltaire get pods,statefulsets,deployments,cronjobs -o wide
+NAME                                      READY   STATUS      RESTARTS   AGE     IP           NODE           NOMINATED NODE   READINESS GATES
+pod/cassandra-0                           1/1     Running     0          4h19m   10.42.0.20   vps-251f2714   <none>           <none>
+pod/cassandra-1                           1/1     Running     0          4h8m    10.42.0.30   vps-251f2714   <none>           <none>
+pod/cassandra-2                           1/1     Running     0          4h5m    10.42.0.33   vps-251f2714   <none>           <none>
+pod/postgres-0                            1/1     Running     0          4h19m   10.42.0.21   vps-251f2714   <none>           <none>
+pod/voltaire-api-7d767b995d-hlprt         1/1     Running     0          3m58s   10.42.0.88   vps-251f2714   <none>           <none>
+pod/voltaire-api-7d767b995d-s7q6j         1/1     Running     0          3m47s   10.42.0.91   vps-251f2714   <none>           <none>
+pod/voltaire-collector-29939910-xk2tb     0/1     Completed   0          12m     10.42.0.86   vps-251f2714   <none>           <none>
+pod/voltaire-collector-29939915-k5zjq     0/1     Completed   0          7m57s   10.42.0.87   vps-251f2714   <none>           <none>
+pod/voltaire-collector-29939920-dmhqh     0/1     Completed   0          2m57s   10.42.0.92   vps-251f2714   <none>           <none>
+pod/voltaire-dashboard-6b78f777dd-4rh6c   1/1     Running     0          3m56s   10.42.0.90   vps-251f2714   <none>           <none>
+pod/voltaire-dashboard-6b78f777dd-tjkdn   1/1     Running     0          3m58s   10.42.0.89   vps-251f2714   <none>           <none>
+
+NAME                         READY   AGE     CONTAINERS   IMAGES
+statefulset.apps/cassandra   3/3     4h19m   cassandra    cassandra:4.1.10
+statefulset.apps/postgres    1/1     4h19m   postgres     postgres:17.12-alpine
+
+NAME                                 READY   UP-TO-DATE   AVAILABLE   AGE     CONTAINERS   IMAGES                                   SELECTOR
+deployment.apps/voltaire-api         2/2     2            2           4h19m   api          local/voltaire-api:1.0.0-453920d         app=voltaire-api
+deployment.apps/voltaire-dashboard   2/2     2            2           4h19m   dashboard    local/voltaire-dashboard:1.0.0-453920d   app=voltaire-dashboard
+
+NAME                               SCHEDULE      TIMEZONE       SUSPEND   ACTIVE   LAST SCHEDULE   AGE     CONTAINERS   IMAGES                             SELECTOR
+cronjob.batch/voltaire-collector   */5 * * * *   Europe/Paris   False     0        2m57s           4h19m   collector    local/voltaire-api:1.0.0-453920d   <none>
+
+$ kubectl -n voltaire get svc,pvc
+NAME                         TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)             AGE
+service/cassandra            ClusterIP   None            <none>        9042/TCP,7000/TCP   4h19m
+service/postgres             ClusterIP   None            <none>        5432/TCP            4h19m
+service/voltaire-api         ClusterIP   10.43.173.236   <none>        8000/TCP            4h19m
+service/voltaire-dashboard   ClusterIP   10.43.223.206   <none>        80/TCP              4h19m
+
+NAME                                     STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/data-cassandra-0   Bound    pvc-ad642eff-f76e-456f-9841-1dd792327382   5Gi        RWO            local-path     <unset>                 4h19m
+persistentvolumeclaim/data-cassandra-1   Bound    pvc-eb5647f3-1ab8-4d0e-9d48-ef323b3a9508   5Gi        RWO            local-path     <unset>                 4h18m
+persistentvolumeclaim/data-cassandra-2   Bound    pvc-7b1e8d9d-cdf8-49fc-9698-b7bdd4eae61b   5Gi        RWO            local-path     <unset>                 4h16m
+persistentvolumeclaim/data-postgres-0    Bound    pvc-071c1053-fb76-4025-acc7-2c9a2fe659a8   2Gi        RWO            local-path     <unset>                 4h19m
+
+$ kubectl -n voltaire-monitoring get pods,svc,pvc
+NAME                                      READY   STATUS    RESTARTS        AGE
+pod/grafana-d95bbf67-dwgv7                1/1     Running   1 (3h23m ago)   3h38m
+pod/kube-state-metrics-7c5d88fd9c-c9qk6   1/1     Running   0               4h19m
+pod/prometheus-6db65fffbb-9znfx           1/1     Running   0               3h38m
+
+NAME                         TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)    AGE
+service/grafana              ClusterIP   10.43.42.11     <none>        3000/TCP   4h19m
+service/kube-state-metrics   ClusterIP   10.43.228.148   <none>        8080/TCP   4h19m
+service/prometheus           ClusterIP   10.43.196.61    <none>        9090/TCP   4h19m
+
+NAME                                    STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+persistentvolumeclaim/grafana-data      Bound    pvc-a1495c99-3628-4f44-a9e4-1c23457afe9f   1Gi        RWO            local-path     <unset>                 4h19m
+persistentvolumeclaim/prometheus-data   Bound    pvc-4a1ef0e9-970e-48df-95d1-2344bbf99ecf   5Gi        RWO            local-path     <unset>                 4h19m
+
+$ kubectl -n voltaire exec cassandra-0 -- nodetool status voltaire
+Datacenter: dc1
+===============
+Status=Up/Down
+|/ State=Normal/Leaving/Joining/Moving
+--  Address     Load      Tokens  Owns (effective)  Host ID                               Rack 
+UN  10.42.0.30  6.38 MiB  16      100.0%            b55b6ace-fe76-42bd-a15c-750fff1424c8  rack1
+UN  10.42.0.33  6.91 MiB  16      100.0%            f99342a2-af54-45fe-85a8-b4ebe1b7e134  rack1
+UN  10.42.0.20  5.78 MiB  16      100.0%            62ffb777-e4b5-4943-a98e-79a148fef23e  rack1
+
