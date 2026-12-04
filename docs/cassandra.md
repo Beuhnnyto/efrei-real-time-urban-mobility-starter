@@ -117,7 +117,10 @@ au nœud de revenir avec ses données.
   (anti-entropie) garantit la convergence, après quoi cassandra-2 lit `v2`. On voit concrètement
   pourquoi `R + W > RF` est la condition d'une cohérence forte, et pourquoi on planifie des repairs.
 
-Les rapports de campagne sont rangés dans [`docs/cassandra/`](cassandra/). Celui fourni
-([`repetition-locale-k3s.md`](cassandra/repetition-locale-k3s.md), avec interprétation) a été
-produit lors d'une répétition sur un K3s local (3 nœuds Cassandra) ; **relancez le script sur
-votre cluster VPS** pour produire le rapport de la soutenance.
+Les rapports de campagne sont rangés dans [`docs/cassandra/`](cassandra/) :
+
+- **[`resultats-vps-20261204-1130.md`](cassandra/resultats-vps-20261204-1130.md)** : campagne de référence, exécutée sur le cluster K3s du VPS,
+  avec interprétation ;
+- [`repetition-locale-k3s.md`](cassandra/repetition-locale-k3s.md) : répétition préalable sur un
+  K3s local. Elle illustre un cas que le VPS n'a pas reproduit : un read repair qui ne corrige pas
+  le réplica périmé, faute de l'avoir consulté.
