@@ -34,11 +34,19 @@ def cmd_init_db(settings: Settings, args: argparse.Namespace) -> int:
 
     store = PostgresStore.from_dsn(settings.postgres_dsn)
     retry(store.init_schema, "schéma PostgreSQL", args.retries, args.delay)
-    if not args.skip_cassandra:
-        def init_cassandra() -> None:
-            CassandraHistory.from_settings(settings, with_keyspace=False).init_schema()
+    if args.skip_cassandra:
+        return 0
 
+    def init_cassandra() -> None:
+        CassandraHistory.from_settings(settings, with_keyspace=False).init_schema()
+
+    try:
         retry(init_cassandra, "keyspace Cassandra", args.retries, args.delay)
+    except Exception:
+        if not args.cassandra_optional:
+            raise
+        # L'API sert l'état courant sans Cassandra : on démarre en mode dégradé
+        log.warning("Cassandra indisponible : démarrage sans historique (mode dégradé)")
     return 0
 
 
@@ -83,7 +91,7 @@ def cmd_lab(settings: Settings, args: argparse.Namespace) -> int:  # pragma: no 
 
     history = CassandraHistory.from_settings(settings)
     levels = [lvl.strip().upper() for lvl in args.levels.split(",")]
-    trials = run_matrix(cassandra_executor(history.session), levels, levels)
+    trials = run_matrix(cassandra_executor(history.session), levels, levels, probe=args.probe)
     print(to_markdown(trials, args.label, history.node_states()))
     return 0
 
@@ -103,10 +111,13 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     init.add_argument("--retries", type=int, default=30)
     init.add_argument("--delay", type=float, default=10.0)
     init.add_argument("--skip-cassandra", action="store_true")
+    init.add_argument("--cassandra-optional", action="store_true",
+                      help="ne pas échouer si Cassandra reste injoignable")
 
     lab = sub.add_parser("lab", help="teste les niveaux de cohérence Cassandra")
     lab.add_argument("--label", default="Essai de cohérence")
     lab.add_argument("--levels", default="ONE,QUORUM,ALL")
+    lab.add_argument("--probe", help="clé de partition des essais (relecture ultérieure)")
     return parser.parse_args(argv)
 
 

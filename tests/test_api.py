@@ -34,8 +34,10 @@ def test_liveness(client):
     assert client.get("/api/health/live").json() == {"status": "alive"}
 
 
-def test_health_ok(client):
+def test_health_ok(client, monkeypatch):
+    monkeypatch.setenv("VOLTAIRE_VERSION", "1.0.0-abc1234")
     body = client.get("/api/health").json()
+    assert body["build"] == "1.0.0-abc1234"
     assert body["status"] == "ok"
     assert body["checks"] == {"postgres": True, "cassandra": True}
     assert body["last_ingestion_at"].startswith("2026-12-04")

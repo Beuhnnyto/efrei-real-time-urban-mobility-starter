@@ -88,6 +88,24 @@ def test_cmd_init_db(monkeypatch):
     assert created == ["pg"]
 
 
+def test_cmd_init_db_cassandra_optional(monkeypatch):
+    class FakePg:
+        def init_schema(self):
+            pass
+
+    class DownCass:
+        def init_schema(self):
+            raise ConnectionError("NoHostAvailable")
+
+    monkeypatch.setattr("voltaire.storage.postgres.PostgresStore.from_dsn",
+                        classmethod(lambda cls, dsn: FakePg()))
+    monkeypatch.setattr("voltaire.storage.cassandra.CassandraHistory.from_settings",
+                        classmethod(lambda cls, s, with_keyspace=True: DownCass()))
+    assert cli.main(["init-db", "--retries", "1", "--cassandra-optional"]) == 0
+    with pytest.raises(ConnectionError):
+        cli.main(["init-db", "--retries", "1"])
+
+
 # ---------------------------------------------------------------- lab
 
 

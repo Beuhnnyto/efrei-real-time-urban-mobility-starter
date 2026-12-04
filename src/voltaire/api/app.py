@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -112,6 +113,8 @@ def create_app(store: Any, history: Any, settings: Settings | None = None) -> Fa
             "status": "ok" if postgres_ok and cassandra_ok else "degraded" if postgres_ok
             else "down",
             "version": __version__,
+            # Tag de l'image (version-commit), injecté au build : sert à vérifier le déploiement
+            "build": os.environ.get("VOLTAIRE_VERSION", "dev"),
             "checks": {"postgres": postgres_ok, "cassandra": cassandra_ok},
             "last_ingestion_at": last,
         }
