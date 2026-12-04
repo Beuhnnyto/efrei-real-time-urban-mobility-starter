@@ -36,4 +36,8 @@ frontend/coverage/
 k8s/overlays/*/secrets.env
 *.kubeconfig
 .deploy/
-.impeccable/
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/audit/
+.impeccable/questions/
+.impeccable/config.local.json

@@ -17,8 +17,14 @@ arrière automatique. **Prometheus/Grafana** supervisent le tout.
 
 ## Ce qui le rend particulier
 
-- 🔋 **Tournée de recharge suggérée** — la ville est découpée en cellules de ~550 m classées par
-  `critiques + ½ faibles` ; le top 10 est dessiné sur la carte et cliquable.
+- 🔋 **Tournée de recharge en plan de ligne** — la ville est découpée en cellules de ~550 m classées
+  par `critiques + ½ faibles` ; les 10 zones prioritaires sont ordonnées (plus proche voisin + 2-opt)
+  et dessinées comme une ligne de métro, avec distance et durée estimées.
+- 🅿️ **Places libres et activité** — 13 200 places virtuelles rattachées aux vélos (« bornes libres »),
+  départs/arrivées entre deux collectes, et « non publié » plutôt qu'un faux zéro pour les vélos
+  désactivés/réservés que Dott ne publie pas.
+- 🗺️ **Carte bornée** — fond clair épuré, limites strictes de la zone de service, zones interdites et
+  limitées, marqueurs dont la forme encode l'état.
 - 🌧️ **Disponibilité vs pluie** — l'historique Cassandra croise la flotte et la météo de chaque collecte.
 - 🧪 **Rapport qualité par collecte** — chaque ingestion consigne les lignes rejetées par motif
   (coordonnées, statut, batterie hors bornes, date future…), visible via l'API et Grafana.
@@ -105,6 +111,10 @@ Documentation interactive : `/api/docs`. Tous les endpoints de flotte acceptent 
 | `GET /api/timeseries/fleet?period=1h\|6h\|24h\|7d` | Cassandra | évolution flotte + météo |
 | `GET /api/ingestion/latest`, `/api/ingestion/runs` | PG | dernière collecte, journal, rapport qualité |
 | `GET /api/vehicle-types` | PG | référentiel |
+| `GET /api/route` | PG | tournée ordonnée (plus proche voisin + 2-opt), distances et durée |
+| `GET /api/geofencing` | PG | zones réglementées simplifiées et bornes de la zone de service |
+| `GET /api/parking?south&west&north&east` | PG | places de stationnement d'une emprise, avec occupation |
+| `GET /api/system` | PG | tarif publié par l'opérateur |
 | `GET /metrics` | — | métriques Prometheus |
 
 Cas d'usage « véhicules < 20 % » : bouton **Batterie < 20 %** du dashboard, ou

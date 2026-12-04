@@ -18,8 +18,11 @@ véhicule désactivé ni réservé publié (Dott retire probablement ces véhicu
 identifiants GBFS 2.x peuvent être **rotatifs** (protection de la vie privée) : l'historique par
 véhicule est donc indicatif sur de longues périodes.
 
-`station_information` / `station_status` décrivent des points virtuels, pas des stations
-physiques : ils ne sont pas utilisés.
+`station_information` / `station_status` décrivent ~13 200 **places de stationnement virtuelles**
+(capacité le plus souvent 3) : Paris impose de garer les vélos en libre-service sur ces places.
+`geofencing_zones` publie ~580 zones (zone de service, zones interdites, zones à vitesse limitée)
+et `system_pricing_plans` le tarif (1 € + 0,35 €/min). Ces flux sont facultatifs : leur absence
+rend la collecte `partial` sans la bloquer.
 
 **Open-Meteo** — `current` : `temperature_2m`, `relative_humidity_2m`, `precipitation`,
 `wind_speed_10m` pour le centre de Paris (48.8566, 2.3522).
@@ -55,6 +58,16 @@ et par Prometheus.
 > Pourquoi détecter l'échelle par lot et non par ligne ? Une valeur `1` est ambiguë (100 % en
 > fraction, 1 % en pourcentage). Sur un lot de milliers de véhicules, la présence d'une seule
 > valeur > 1 tranche sans ambiguïté.
+
+## Indicateurs dérivés (ce que le flux ne publie pas directement)
+
+| Indicateur | Méthode | Limite |
+|---|---|---|
+| Désactivés / réservés | **non publiés** : Dott retire ces vélos du flux public ; l'interface affiche « non publié » au lieu d'un faux 0 | — |
+| Départs / arrivées | identifiants présents à la collecte précédente et absents maintenant (départs), et l'inverse (arrivées), si la collecte précédente date de moins de 15 min | les identifiants GBFS changent après chaque trajet : un départ est une location **ou** un ramassage estimé |
+| Places libres | chaque vélo est rattaché à la place la plus proche à moins de 25 m (grille ~55 m, 0,05 s pour 5 000 vélos) ; occupation plafonnée à la capacité | 89 % des vélos rattachés (mesuré) ; les autres sont « hors place » |
+| Zones réglementées | la plus grande zone = zone de service (bornes strictes de la carte) ; `ride_allowed=false` = interdite ; vitesse < 20 km/h = limitée ; coordonnées arrondies à 1 m | — |
+| Tournée de recharge | zones prioritaires ordonnées au plus proche voisin depuis la plus prioritaire, puis 2-opt ; distance à vol d'oiseau × 1,3 ; durée = trajet à 15 km/h + 1,5 min par batterie critique | estimation, pas un calcul d'itinéraire routier |
 
 ## Règles métier
 
