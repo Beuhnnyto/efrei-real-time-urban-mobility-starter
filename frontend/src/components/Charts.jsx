@@ -17,18 +17,20 @@ import {
 import { LEVEL_COLORS, STATUS_LABELS, formatNumber, formatTime, paddedDomain } from "../lib/format.js";
 import { PALETTE } from "../theme.js";
 
-const AXIS = { stroke: PALETTE.muted, fontSize: 12, tickLine: false };
-const GRID = <CartesianGrid stroke={PALETTE.line} strokeDasharray="3 3" vertical={false} />;
+const AXIS = { stroke: PALETTE.ink3, fontSize: 12, tickLine: false, axisLine: { stroke: PALETTE.rule } };
+const GRID = <CartesianGrid stroke={PALETTE.rule} strokeDasharray="3 3" vertical={false} />;
 const TOOLTIP = {
-  contentStyle: { background: PALETTE.panel2, border: `1px solid ${PALETTE.line}`, borderRadius: 8 },
-  labelStyle: { color: PALETTE.text },
-  cursor: { fill: "rgba(232, 255, 90, 0.06)" },
+  contentStyle: { background: PALETTE.card, border: `1px solid ${PALETTE.ruleStrong}`, borderRadius: 8,
+                  boxShadow: "0 4px 14px rgba(22, 33, 62, 0.08)", fontSize: 13 },
+  labelStyle: { color: PALETTE.ink, fontWeight: 600 },
+  itemStyle: { color: PALETTE.ink2 },
+  cursor: { fill: "rgba(0, 168, 143, 0.06)" },
 };
 const STATUS_COLORS = { available: PALETTE.ok, reserved: PALETTE.info, disabled: PALETTE.neutral };
 
-function ChartCard({ title, sub, footer, label, children }) {
+function ChartCard({ title, sub, footer, label, children, wide = false }) {
   return (
-    <article className="panel chart">
+    <article className={`panel chart ${wide ? "chart-wide" : ""}`}>
       <h2>{title}</h2>
       {sub && <p className="panel-sub">{sub}</p>}
       <div className="chart-body" role="img" aria-label={label}>
@@ -81,7 +83,7 @@ export function DistributionCharts({ overview }) {
 
       <ChartCard
         title="Répartition des statuts"
-        sub="Désactivé prime sur réservé"
+        sub="Dott ne publie que les vélos louables"
         label={`Répartition des statuts. ${describe(statuses)}`}
         footer={(
           <ul className="chart-legend">
@@ -89,7 +91,8 @@ export function DistributionCharts({ overview }) {
               <li key={s.status}>
                 <span className="swatch" style={{ background: STATUS_COLORS[s.status] }} />
                 {s.label}
-                <strong>{formatNumber(s.count)}</strong>
+                {/* Le flux public ne contient que des vélos louables : 0 n'est pas une mesure */}
+                <strong>{s.status !== "available" && !s.count ? "non publié" : formatNumber(s.count)}</strong>
               </li>
             ))}
           </ul>
@@ -98,7 +101,7 @@ export function DistributionCharts({ overview }) {
         <PieChart>
           <Tooltip {...TOOLTIP} formatter={(v, name) => [formatNumber(v), name]} />
           <Pie isAnimationActive={false} data={statuses} dataKey="count" nameKey="label"
-               innerRadius="58%" outerRadius="82%" paddingAngle={2} stroke={PALETTE.panel}>
+               innerRadius="58%" outerRadius="82%" paddingAngle={2} stroke={PALETTE.card}>
             {statuses.map((s) => <Cell key={s.status} fill={STATUS_COLORS[s.status]} />)}
           </Pie>
         </PieChart>
@@ -116,6 +119,7 @@ export function HistoryCharts({ points, error }) {
       <>
         <EmptyHistory title="Évolution de la batterie moyenne" message={message} />
         <EmptyHistory title="Évolution des véhicules critiques" message={message} />
+        <EmptyHistory title="Départs et arrivées" message={message} />
         <EmptyHistory title="Disponibilité et pluie" message={message} />
       </>
     );
@@ -138,7 +142,7 @@ export function HistoryCharts({ points, error }) {
           <YAxis {...AXIS} domain={batteryDomain} width={44} />
           <Tooltip {...TOOLTIP} />
           <Line isAnimationActive={false} type="monotone" dataKey="avg_battery_pct" name="Batterie moy. (%)"
-                stroke={PALETTE.accent} dot={false} strokeWidth={2} />
+                stroke={PALETTE.line} dot={false} strokeWidth={2.5} />
         </LineChart>
       </ChartCard>
 
@@ -153,6 +157,23 @@ export function HistoryCharts({ points, error }) {
                 stroke={LEVEL_COLORS.critical} dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
+
+      {data.some((p) => Number.isFinite(p.departed)) ? (
+      <ChartCard title="Départs et arrivées" sub="Véhicules sortis / entrés dans le parc louable entre deux collectes"
+                 label={`Départs et arrivées entre collectes ; dernier intervalle : ${last.departed ?? "—"} départs, ${last.arrived ?? "—"} arrivées`}>
+        <BarChart data={data} barGap={1}>
+          {GRID}
+          <XAxis dataKey="time" {...AXIS} minTickGap={30} />
+          <YAxis {...AXIS} allowDecimals={false} width={44} />
+          <Tooltip {...TOOLTIP} />
+          <Bar isAnimationActive={false} dataKey="departed" name="Départs" fill={PALETTE.line} radius={[3, 3, 0, 0]} />
+          <Bar isAnimationActive={false} dataKey="arrived" name="Arrivées" fill={PALETTE.ink3} radius={[3, 3, 0, 0]} />
+        </BarChart>
+      </ChartCard>
+      ) : (
+        <EmptyHistory title="Départs et arrivées"
+                      message="Mesurés à partir de deux collectes espacées de moins de 15 min : disponibles après la prochaine collecte." />
+      )}
 
       <ChartCard title="Disponibilité et pluie" sub="Véhicules disponibles vs précipitations (mm)"
                  label={`Véhicules disponibles de ${data[0].available} à ${last.available}, pluie jusqu'à ${maxRain} mm`}>

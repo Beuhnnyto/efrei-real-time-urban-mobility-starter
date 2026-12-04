@@ -123,7 +123,7 @@ describe("thème", () => {
   it("expose la palette en variables CSS", () => {
     const root = document.createElement("div");
     applyTheme(root);
-    expect(root.style.getPropertyValue("--accent")).toBe(PALETTE.accent);
-    expect(root.style.getPropertyValue("--panel-2")).toBe(PALETTE.panel2);
+    expect(root.style.getPropertyValue("--line-text")).toBe(PALETTE.lineText);
+    expect(root.style.getPropertyValue("--ink2")).toBe(PALETTE.ink2);
   });
 });

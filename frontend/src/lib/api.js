@@ -66,6 +66,25 @@ export async function loadDashboard(filters, options = {}) {
   };
 }
 
+/** Référentiels peu changeants (zones réglementées, tarif), chargés une fois. */
+export async function loadReference(options = {}) {
+  const [geofencing, system] = await Promise.allSettled([
+    getJson("/api/geofencing", options),
+    getJson("/api/system", options),
+  ]);
+  return {
+    geofencing: geofencing.status === "fulfilled" ? geofencing.value : null,
+    pricing: system.status === "fulfilled" ? system.value.pricing : [],
+  };
+}
+
+export function loadParking({ south, west, north, east }, options = {}) {
+  const params = new URLSearchParams({
+    south: south.toFixed(5), west: west.toFixed(5), north: north.toFixed(5), east: east.toFixed(5),
+  });
+  return getJson(`/api/parking?${params}`, options);
+}
+
 export function loadVehicleHistory(vehicleId, options = {}) {
   return getJson(`/api/vehicles/${encodeURIComponent(vehicleId)}/history?hours=24`, options);
 }

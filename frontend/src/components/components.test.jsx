@@ -6,8 +6,10 @@ import { DEFAULT_FILTERS } from "../lib/api.js";
 import FilterBar from "./FilterBar.jsx";
 import Header from "./Header.jsx";
 import KpiGrid, { kpiCards } from "./KpiGrid.jsx";
+import ActivityPanel from "./ActivityPanel.jsx";
+import DataPanel, { describePricing } from "./DataPanel.jsx";
+import RouteLine, { formatDuration } from "./RouteLine.jsx";
 import VehicleTable from "./VehicleTable.jsx";
-import ZonesPanel from "./ZonesPanel.jsx";
 
 // Leaflet et Recharts dépendent du canvas et de la mise en page réelle : remplacés ici
 vi.mock("./FleetMap.jsx", () => ({
@@ -37,6 +39,14 @@ const ZONES = [
   { zone_id: "2:2", lat: 48.87, lon: 2.32, vehicles: 42, critical: 8, low: 15, score: 15.5 },
 ];
 
+const ROUTE = {
+  stops: [
+    { ...ZONES[0], order: 1, name: "8e nord", leg_km: 0 },
+    { ...ZONES[1], order: 2, name: "17e", leg_km: 2.4 },
+  ],
+  distance_km: 2.4, duration_min: 32, critical: 15, low: 35,
+};
+
 describe("KpiGrid", () => {
   it("affiche les 8 indicateurs", () => {
     render(<KpiGrid kpis={KPIS} />);
@@ -55,7 +65,10 @@ describe("Header", () => {
       finished_at: new Date(Date.now() - 2 * 60000).toISOString(),
       weather: { temperature_c: 5.6, precipitation_mm: 0, wind_kmh: 5.4 },
     };
-    render(<Header ingestion={ingestion} autoRefresh onToggleAuto={onToggleAuto} onRefresh={onRefresh} loading={false} />);
+    render(<Header data={{ ingestion, vehicles: { count: 5016 } }} activeSection="carte" autoRefresh
+                   onToggleAuto={onToggleAuto} onRefresh={onRefresh} loading={false} />);
+    expect(screen.getByRole("link", { name: /Carte & indicateurs/ })).toHaveAttribute("aria-current", "location");
+    expect(screen.getByTitle("5 016 véhicules")).toBeInTheDocument();
     expect(screen.getByText(/il y a 2 min/)).toHaveClass("chip");
     expect(document.querySelector(".dot-pulse")).toBeNull();
     expect(screen.getByText(/5.6 °C/)).toBeInTheDocument();
@@ -68,20 +81,20 @@ describe("Header", () => {
   it("émet une onde quand une nouvelle collecte arrive", () => {
     const props = { autoRefresh: true, onToggleAuto: vi.fn(), onRefresh: vi.fn(), loading: false };
     const first = { finished_at: new Date(Date.now() - 60000).toISOString(), weather: null };
-    const { rerender } = render(<Header ingestion={first} {...props} />);
+    const { rerender } = render(<Header data={{ ingestion: first }} {...props} />);
     expect(document.querySelector(".dot-pulse")).toBeNull();
-    rerender(<Header ingestion={{ ...first, finished_at: new Date().toISOString() }} {...props} />);
+    rerender(<Header data={{ ingestion: { ...first, finished_at: new Date().toISOString() } }} {...props} />);
     expect(document.querySelector(".dot-pulse")).not.toBeNull();
   });
 
   it("reste neutre tant que la première réponse n'est pas arrivée", () => {
-    render(<Header ingestion={undefined} autoRefresh onToggleAuto={vi.fn()} onRefresh={vi.fn()} loading />);
+    render(<Header data={null} autoRefresh onToggleAuto={vi.fn()} onRefresh={vi.fn()} loading />);
     expect(screen.getByText("Recherche de la dernière collecte…")).toBeInTheDocument();
     expect(screen.queryByText(/jamais/)).toBeNull();
   });
 
   it("signale l'absence d'ingestion et le chargement", () => {
-    render(<Header ingestion={null} autoRefresh={false} onToggleAuto={vi.fn()} onRefresh={vi.fn()} loading />);
+    render(<Header data={{ ingestion: null }} autoRefresh={false} onToggleAuto={vi.fn()} onRefresh={vi.fn()} loading />);
     expect(screen.getByText(/jamais/).closest(".chip")).toHaveClass("freshness-stale");
     expect(screen.getByRole("button", { name: "Chargement…" })).toBeDisabled();
   });
@@ -104,7 +117,7 @@ describe("FilterBar", () => {
     expect(onChange).toHaveBeenLastCalledWith({ ...critical, batteryMax: 100 });
   });
 
-  it("propage curseurs, disponibilité, type, période et réinitialisation", async () => {
+  it("propage curseurs, type, période et réinitialisation", async () => {
     const onChange = vi.fn();
     const filters = { ...DEFAULT_FILTERS, rangeMinKm: 10 };
     render(<FilterBar filters={filters} vehicleTypes={types} onChange={onChange} />);
@@ -112,8 +125,7 @@ describe("FilterBar", () => {
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, batteryMin: 30 });
     fireEvent.change(screen.getByLabelText("Autonomie minimum"), { target: { value: "15" } });
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, rangeMinKm: 15 });
-    await userEvent.click(screen.getByRole("radio", { name: "Disponibles" }));
-    expect(onChange).toHaveBeenLastCalledWith({ ...filters, availability: "available" });
+    expect(screen.queryByRole("radio", { name: "Indisponibles" })).toBeNull();
     await userEvent.selectOptions(screen.getByLabelText("Type de véhicule"), "dott_bicycle");
     expect(onChange).toHaveBeenLastCalledWith({ ...filters, vehicleType: "dott_bicycle" });
     await userEvent.selectOptions(screen.getByLabelText("Période"), "7d");
@@ -124,18 +136,55 @@ describe("FilterBar", () => {
   });
 });
 
-describe("ZonesPanel et VehicleTable", () => {
-  it("liste les zones et centre la carte au clic", async () => {
+describe("RouteLine, ActivityPanel, DataPanel et VehicleTable", () => {
+  it("dessine la tournée et centre la carte sur une station", async () => {
     const onSelect = vi.fn();
-    render(<ZonesPanel zones={ZONES} onSelect={onSelect} />);
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
-    await userEvent.click(screen.getByRole("button", { name: "Centrer la carte sur la zone 2" }));
-    expect(onSelect).toHaveBeenCalledWith(ZONES[1]);
+    render(<RouteLine route={ROUTE} selectedZoneId="2:2" onSelect={onSelect} />);
+    expect(screen.getByText(/2,4 km/, { selector: "b" })).toBeInTheDocument();
+    expect(screen.getByText("32 min")).toBeInTheDocument();
+    const second = screen.getByRole("button", { name: /Arrêt 2, 17e/ });
+    expect(second).toHaveAttribute("aria-current", "true");
+    expect(screen.getByText("+2,4 km")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Arrêt 1, 8e nord/ }));
+    expect(onSelect).toHaveBeenCalledWith(ROUTE.stops[0]);
   });
 
-  it("indique l'absence de zone", () => {
-    render(<ZonesPanel zones={[]} onSelect={vi.fn()} />);
+  it("indique une tournée vide et formate les durées", () => {
+    render(<RouteLine route={{ stops: [] }} onSelect={vi.fn()} />);
     expect(screen.getByText(/Aucune zone prioritaire/)).toBeInTheDocument();
+    expect(formatDuration(167)).toBe("2 h 47");
+    expect(formatDuration(45)).toBe("45 min");
+    expect(formatDuration(0)).toBe("—");
+  });
+
+  it("montre activité, places libres et répartition, ou leur absence", () => {
+    const distribution = [{ level: "critical", count: 5 }, { level: "low", count: 10 }, { level: "ok", count: 85 }];
+    const { rerender } = render(<ActivityPanel activity={{ departed: 142, arrived: 151, interval_min: 5 }}
+                                               parking={{ free: 41368, capacity: 45031, spots: 13199 }}
+                                               distribution={distribution} />);
+    expect(screen.getByText("142")).toBeInTheDocument();
+    expect(screen.getByText(/en 5 min/)).toBeInTheDocument();
+    expect(screen.getByText("41 368")).toBeInTheDocument();
+    expect(screen.getByText("100 véhicules")).toBeInTheDocument();
+    rerender(<ActivityPanel activity={null} parking={null} distribution={[]} />);
+    expect(screen.getAllByText("—")).toHaveLength(3);
+    expect(screen.getByText("places non collectées")).toBeInTheDocument();
+  });
+
+  it("explique les limites du flux et la qualité de la collecte", () => {
+    const ingestion = { finished_at: new Date().toISOString(), status: "success",
+                        quality: { raw_count: 10, valid_count: 8, duplicates: 1,
+                                   rejected: { invalid_coordinates: 2, custom_reason: 1 } } };
+    const pricing = [{ price: 1, per_min_pricing: [{ rate: 0.35 }] }];
+    const { rerender } = render(<DataPanel ingestion={ingestion} pricing={pricing} />);
+    expect(screen.getByText("2 coordonnées invalides, 1 custom_reason")).toBeInTheDocument();
+    expect(screen.getByText(/1 € le déverrouillage \+ 0,35 €\/min/)).toBeInTheDocument();
+    rerender(<DataPanel ingestion={{ ...ingestion, quality: { rejected: {} } }} pricing={[]} />);
+    expect(screen.getByText("aucun")).toBeInTheDocument();
+    rerender(<DataPanel ingestion={null} pricing={[]} />);
+    expect(screen.getByText(/Aucune collecte réussie/)).toBeInTheDocument();
+    expect(describePricing([{ price: 2 }])).toBe("2 €");
+    expect(describePricing([])).toBeNull();
   });
 
   it("propose de réinitialiser quand les filtres ne laissent aucun véhicule", async () => {
@@ -146,16 +195,11 @@ describe("ZonesPanel et VehicleTable", () => {
     expect(onReset).toHaveBeenCalledOnce();
   });
 
-  it("marque la zone sélectionnée", () => {
-    render(<ZonesPanel zones={ZONES} selectedId="2:2" onSelect={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Centrer la carte sur la zone 2" })).toHaveAttribute("aria-current", "true");
-    expect(screen.getByRole("button", { name: "Centrer la carte sur la zone 1" })).not.toHaveAttribute("aria-current");
-  });
-
   it("affiche les véhicules et sélectionne au clic ou au clavier", async () => {
     const onSelect = vi.fn();
     render(<VehicleTable vehicles={[VEHICLE, { ...VEHICLE, vehicle_id: "x2", status: "custom" }]} total={2} onSelect={onSelect} />);
     expect(screen.getAllByText("9 % · Critique")).toHaveLength(2);
+    expect(screen.getAllByText("9 % · Critique")[0]).toHaveClass("level-pill");
     expect(screen.getByText("custom")).toBeInTheDocument();
     await userEvent.click(screen.getByText("e059e0ee"));
     fireEvent.keyDown(screen.getByText("x2").closest("tr"), { key: "Enter" });
@@ -165,7 +209,8 @@ describe("ZonesPanel et VehicleTable", () => {
 
 describe("App", () => {
   const data = {
-    overview: { kpis: KPIS, recharge_zones: ZONES, battery_distribution: [], range_distribution: [], status_breakdown: [] },
+    overview: { kpis: KPIS, recharge_zones: ZONES, battery_distribution: [], range_distribution: [],
+                status_breakdown: [], route: ROUTE, activity: null, parking: null },
     vehicles: { count: 1, items: [VEHICLE] },
     ingestion: { finished_at: new Date().toISOString(), weather: null },
     vehicleTypes: [],
@@ -173,9 +218,11 @@ describe("App", () => {
     historyError: "cassandra indisponible",
   };
 
+  const referenceLoader = vi.fn().mockResolvedValue({ geofencing: null, pricing: [] });
+
   it("assemble le dashboard et relance le chargement quand les filtres changent", async () => {
     const loader = vi.fn().mockResolvedValue(data);
-    render(<App loader={loader} />);
+    render(<App loader={loader} referenceLoader={referenceLoader} />);
     expect(screen.getByText("Chargement de la flotte…")).toBeInTheDocument();
     expect(await screen.findByTestId("map")).toHaveTextContent("1 marqueurs");
     expect(screen.getByTestId("history")).toHaveTextContent("cassandra indisponible");
@@ -184,7 +231,7 @@ describe("App", () => {
     await waitFor(() => expect(loader).toHaveBeenLastCalledWith(
       expect.objectContaining({ batteryMax: 20 }), expect.anything()));
 
-    await userEvent.click(screen.getByRole("button", { name: "Centrer la carte sur la zone 1" }));
+    await userEvent.click(screen.getByRole("button", { name: /Arrêt 1, 8e nord/ }));
     expect(screen.getByTestId("map")).toHaveTextContent("focus 16");
     expect(screen.getByTestId("map")).toHaveTextContent("zone 1:1");
     await userEvent.click(screen.getByText("e059e0ee"));
@@ -195,7 +242,7 @@ describe("App", () => {
   it("réinitialise les filtres depuis l'état vide du tableau", async () => {
     const empty = { ...data, vehicles: { count: 0, items: [] } };
     const loader = vi.fn().mockResolvedValue(empty);
-    render(<App loader={loader} />);
+    render(<App loader={loader} referenceLoader={vi.fn().mockRejectedValue(new Error("x"))} />);
     await userEvent.click(await screen.findByRole("button", { name: "Batterie < 20 %" }));
     await userEvent.click(await screen.findByRole("button", { name: "Réinitialiser les filtres" }));
     await waitFor(() => expect(loader).toHaveBeenLastCalledWith(
@@ -203,7 +250,8 @@ describe("App", () => {
   });
 
   it("affiche une alerte quand l'API est indisponible", async () => {
-    render(<App loader={vi.fn().mockRejectedValue(new Error("postgres indisponible"))} />);
+    render(<App loader={vi.fn().mockRejectedValue(new Error("postgres indisponible"))}
+                referenceLoader={referenceLoader} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("postgres indisponible");
   });
 });

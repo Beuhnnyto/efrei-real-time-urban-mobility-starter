@@ -1,3 +1,4 @@
+import { Bike, CircleSlash, Gauge, Timer, TriangleAlert, BatteryMedium, Clock, Lock } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatDelta, formatNumber } from "../lib/format.js";
 import { useAnimatedNumber, usePrefersReducedMotion } from "../lib/motion.js";
@@ -10,20 +11,29 @@ export const DELTA_VISIBLE_MS = 8000;
  */
 export function kpiCards(kpis) {
   return [
-    { key: "total", label: "Véhicules", value: kpis.total },
+    { key: "total", label: "Véhicules", value: kpis.total, icon: Bike, hint: "dans la sélection" },
     {
       key: "available",
       label: "Disponibles (estimés)",
       value: kpis.available,
       worseWhen: "down",
+      icon: Gauge,
       hint: `${formatNumber(kpis.availability_rate, " %")} de la sélection`,
     },
-    { key: "avg_battery", label: "Batterie moyenne", value: kpis.avg_battery_pct, suffix: " %", decimals: 1, worseWhen: "down" },
-    { key: "critical", label: "Critiques (< 20 %)", value: kpis.critical, tone: "critical", worseWhen: "up" },
-    { key: "avg_range", label: "Autonomie moyenne", value: kpis.avg_range_km, suffix: " km", decimals: 1, worseWhen: "down" },
-    { key: "disabled", label: "Désactivés", value: kpis.disabled, worseWhen: "up" },
-    { key: "reserved", label: "Réservés", value: kpis.reserved },
-    { key: "stale", label: "Remontées périmées", value: kpis.stale, worseWhen: "up", hint: "position/batterie > 90 min" },
+    { key: "avg_battery", label: "Batterie moyenne", value: kpis.avg_battery_pct, suffix: " %", decimals: 1,
+      worseWhen: "down", icon: BatteryMedium, hint: "flotte filtrée" },
+    { key: "critical", label: "Critiques (< 20 %)", value: kpis.critical, tone: "critical", worseWhen: "up",
+      icon: TriangleAlert,
+      hint: kpis.total ? `${formatNumber(Math.round((1000 * kpis.critical) / kpis.total) / 10, " %")} de la sélection` : undefined },
+    { key: "avg_range", label: "Autonomie moyenne", value: kpis.avg_range_km, suffix: " km", decimals: 1,
+      worseWhen: "down", icon: Timer, hint: "estimée par Dott" },
+    // Le flux public ne contient que des vélos louables : 0 n'est pas une mesure
+    { key: "disabled", label: "Désactivés", value: kpis.disabled, unpublished: true, icon: CircleSlash,
+      hint: "non publiés par Dott" },
+    { key: "reserved", label: "Réservés", value: kpis.reserved, unpublished: true, icon: Lock,
+      hint: "non publiés par Dott" },
+    { key: "stale", label: "Remontées périmées", value: kpis.stale, worseWhen: "up", icon: Clock,
+      hint: "position/batterie > 90 min" },
   ];
 }
 
@@ -55,11 +65,15 @@ function KpiCard({ card, revision, scope, reduced }) {
     return () => clearTimeout(timer);
   }, [delta]);
 
+  const Icon = card.icon;
   return (
-    <article className={`kpi ${card.tone ? `kpi-${card.tone}` : ""}`}>
-      <span className="kpi-label">{card.label}</span>
+    <article className={`kpi ${card.tone ? `kpi-${card.tone}` : ""} ${card.unpublished ? "kpi-unpublished" : ""}`}>
+      <span className="kpi-label">
+        {Icon && <Icon size={15} aria-hidden="true" />}
+        {card.label}
+      </span>
       <strong className="kpi-value">
-        {formatNumber(shown, card.suffix ?? "")}
+        {card.unpublished && !card.value ? "Non publié" : formatNumber(shown, card.suffix ?? "")}
         {delta && (
           <span key={delta.id} className={`kpi-delta kpi-delta-${delta.tone}`}
                 aria-label={`${delta.text} depuis la collecte précédente`}>
