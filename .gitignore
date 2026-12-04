@@ -23,3 +23,14 @@ Thumbs.db
 *.log
 output/
 snapshots/
+
+# Outillage Voltaire
+.ruff_cache/
+coverage.xml
+junit*.xml
+.scannerwork/
+node_modules/
+frontend/dist/
+frontend/coverage/
+k8s/overlays/*/secrets.env
+*.kubeconfig
