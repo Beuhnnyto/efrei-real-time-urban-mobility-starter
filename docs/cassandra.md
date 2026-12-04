@@ -79,7 +79,8 @@ chaque R ∈ {ONE, QUORUM, ALL}, en notant succès/échec, type d'erreur, latenc
 
 ```bash
 export KUBECONFIG=~/.kube/voltaire-vps   # ou tunnel SSH, cf. deploiement.md
-scripts/cassandra-scenarios.sh
+scripts/cassandra-scenarios.sh            # les 5 scénarios (~20 min)
+SCENARIOS="5" scripts/cassandra-scenarios.sh docs/cassandra/s5.md   # un seul scénario
 ```
 
 | # | Mise en situation | Commande |
@@ -88,7 +89,7 @@ scripts/cassandra-scenarios.sh
 | 2 | 1 nœud indisponible | `kubectl -n voltaire scale sts/cassandra --replicas=2` (arrêt de cassandra-2, PVC conservé) |
 | 3 | retour du nœud | `scale --replicas=3`, `nodetool listpendinghints`, `nodetool repair -full`, relecture en ALL |
 | 4 | 2 nœuds indisponibles | `scale --replicas=1` (seul cassandra-0 reste) |
-| 5 | cohérence | lecture périmée provoquée (hinted handoff désactivé), puis read repair en QUORUM |
+| 5 | cohérence | lecture périmée provoquée (hinted handoff désactivé, pairs isolés par `nodetool disablegossip`), lecture QUORUM, puis `nodetool repair` |
 
 Réduire le StatefulSet arrête réellement les processus Cassandra des nœuds supérieurs sans les
 retirer de l'anneau (ils apparaissent `DN`), exactement comme une panne ; le PVC conservé permet
@@ -109,12 +110,14 @@ au nœud de revenir avec ses données.
   réussit et renvoie les valeurs écrites pendant la panne : les réplicas ont convergé.
 - **Scénario 4** : un seul réplica ⇒ seul ONE fonctionne. Les écritures acceptées en ONE ne sont
   durables que sur un nœud jusqu'au retour des autres.
-- **Scénario 5** : sans hinted handoff, cassandra-2 revient avec l'ancienne valeur `v1`. Une
-  lecture ONE coordonnée par cassandra-2 renvoie `v1` (**lecture périmée**) ; une lecture QUORUM
-  compare 2 réplicas, renvoie `v2` (horodatage le plus récent) et déclenche un **read repair** ;
-  la lecture ONE suivante renvoie `v2`. On observe concrètement pourquoi `R + W > RF` est la
-  condition d'une cohérence forte.
+- **Scénario 5** : sans hinted handoff, cassandra-2 revient avec l'ancienne valeur `v1`. Isolé de
+  ses pairs, il lit `v1` en ONE (**lecture périmée**). Une lecture QUORUM renvoie `v2` (horodatage
+  le plus récent). Le read repair ne corrige que les réplicas consultés : si la lecture QUORUM a
+  interrogé les deux réplicas à jour, cassandra-2 garde `v1` ; seul `nodetool repair`
+  (anti-entropie) garantit la convergence, après quoi cassandra-2 lit `v2`. On voit concrètement
+  pourquoi `R + W > RF` est la condition d'une cohérence forte, et pourquoi on planifie des repairs.
 
-Les rapports de campagne sont rangés dans [`docs/cassandra/`](cassandra/). Celui fourni a été
+Les rapports de campagne sont rangés dans [`docs/cassandra/`](cassandra/). Celui fourni
+([`repetition-locale-k3s.md`](cassandra/repetition-locale-k3s.md), avec interprétation) a été
 produit lors d'une répétition sur un K3s local (3 nœuds Cassandra) ; **relancez le script sur
 votre cluster VPS** pour produire le rapport de la soutenance.
