@@ -1,0 +1,75 @@
+# Environnement de développement local (un seul nœud Cassandra, RF=1).
+# Le cluster Cassandra RF=3 sur 3 nœuds est déployé par Kubernetes (k8s/).
+#   cp .env.example .env && docker compose up --build
+name: voltaire
+
+x-app: &app
+  image: ${DOCKERHUB_USER:-local}/voltaire-api:${TAG:-dev}
+  build: .
+  env_file: .env
+  environment:
+    POSTGRES_HOST: postgres
+    CASSANDRA_HOSTS: cassandra
+    CASSANDRA_DC: dc1
+    CASSANDRA_RF: "1"
+
+services:
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_DB: voltaire
+      POSTGRES_USER: voltaire
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?définir POSTGRES_PASSWORD dans .env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voltaire -d voltaire"]
+      interval: 5s
+      retries: 20
+
+  cassandra:
+    image: cassandra:4.1.10
+    environment:
+      CASSANDRA_CLUSTER_NAME: voltaire
+      CASSANDRA_DC: dc1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    volumes: [cassandra:/var/lib/cassandra]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'DESCRIBE KEYSPACES' >/dev/null"]
+      interval: 15s
+      retries: 20
+      start_period: 60s
+
+  init-db:
+    <<: *app
+    command: ["init-db", "--retries", "30", "--delay", "5"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      cassandra: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    <<: *app
+    ports: ["8000:8000"]
+    depends_on:
+      init-db: {condition: service_completed_successfully}
+
+  collector:
+    <<: *app
+    command: ["collect", "--loop"]
+    depends_on:
+      init-db: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+  dashboard:
+    image: ${DOCKERHUB_USER:-local}/voltaire-dashboard:${TAG:-dev}
+    build: ./frontend
+    environment:
+      API_UPSTREAM: http://api:8000
+    ports: ["8080:8080"]
+    depends_on: [api]
+
+volumes:
+  pgdata:
+  cassandra:
