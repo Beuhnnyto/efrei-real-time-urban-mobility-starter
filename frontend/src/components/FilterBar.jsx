@@ -20,6 +20,7 @@ export default function FilterBar({ filters, vehicleTypes, onChange }) {
     onChange({ ...filters, [key]: event.target.type === "range" ? Number(raw) : raw });
   };
   const criticalOnly = filters.batteryMin === 0 && filters.batteryMax === CRITICAL_BELOW;
+  const availabilityIndex = Math.max(0, AVAILABILITY.findIndex(([v]) => v === filters.availability));
 
   return (
     <section className="filters" aria-label="Filtres">
@@ -38,23 +39,27 @@ export default function FilterBar({ filters, vehicleTypes, onChange }) {
         Batterie &lt; 20 %
       </button>
 
-      <label className="field">
-        <span>Batterie min : {filters.batteryMin} %</span>
-        <input type="range" min="0" max="100" step="5" value={filters.batteryMin}
-               onChange={set("batteryMin")} aria-label="Batterie minimum" />
-      </label>
-      <label className="field">
-        <span>Batterie max : {filters.batteryMax} %</span>
-        <input type="range" min="0" max="100" step="5" value={filters.batteryMax}
-               onChange={set("batteryMax")} aria-label="Batterie maximum" />
-      </label>
-      <label className="field">
-        <span>Autonomie min : {filters.rangeMinKm} km</span>
-        <input type="range" min="0" max="80" step="5" value={filters.rangeMinKm}
-               onChange={set("rangeMinKm")} aria-label="Autonomie minimum" />
-      </label>
+      <div className="filter-ranges">
+        <label className="field">
+          <span>Batterie min : {filters.batteryMin} %</span>
+          <input type="range" min="0" max="100" step="5" value={filters.batteryMin}
+                 onChange={set("batteryMin")} aria-label="Batterie minimum" />
+        </label>
+        <label className="field">
+          <span>Batterie max : {filters.batteryMax} %</span>
+          <input type="range" min="0" max="100" step="5" value={filters.batteryMax}
+                 onChange={set("batteryMax")} aria-label="Batterie maximum" />
+        </label>
+        <label className="field">
+          <span>Autonomie min : {filters.rangeMinKm} km</span>
+          <input type="range" min="0" max="80" step="5" value={filters.rangeMinKm}
+                 onChange={set("rangeMinKm")} aria-label="Autonomie minimum" />
+        </label>
+      </div>
 
-      <div className="segmented" role="radiogroup" aria-label="Disponibilité">
+      {/* L'indicateur glisse vers l'option choisie (--index) : le changement d'état se lit */}
+      <div className="segmented" role="radiogroup" aria-label="Disponibilité"
+           style={{ "--index": availabilityIndex, "--count": AVAILABILITY.length }}>
         {AVAILABILITY.map(([value, label]) => (
           <button key={value} type="button" role="radio" aria-checked={filters.availability === value}
                   className={filters.availability === value ? "is-active" : ""}

@@ -1,12 +1,14 @@
+import { PALETTE } from "../theme.js";
+
 // Seuils identiques aux règles métier du backend (voltaire/etl/rules.py)
 export const CRITICAL_BELOW = 20;
 export const LOW_BELOW = 40;
 
 export const LEVEL_COLORS = {
-  critical: "#ff5a4f",
-  low: "#ffa53a",
-  ok: "#3ddc84",
-  unknown: "#8a94a6",
+  critical: PALETTE.critical,
+  low: PALETTE.low,
+  ok: PALETTE.ok,
+  unknown: PALETTE.neutral,
 };
 
 export const LEVEL_LABELS = {
@@ -61,4 +63,38 @@ export function freshness(iso, now = Date.now()) {
   if (minutes <= 10) return "fresh";
   if (minutes <= 30) return "late";
   return "stale";
+}
+
+const NICE_STEPS = [1, 2, 2.5, 5, 10];
+
+/** Pas « rond » (1, 2, 2,5 ou 5 × 10ⁿ) supérieur ou égal à `raw`. */
+export function niceStep(raw) {
+  if (!(raw > 0)) return 1;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  return NICE_STEPS.find((n) => n * magnitude >= raw - 1e-9) * magnitude;
+}
+
+/**
+ * Domaine d'axe Y honnête : jamais plus serré que `minSpan`, pour qu'une variation
+ * de 0,1 point ne remplisse pas tout le graphique. Aligné sur 4 pas ronds (5
+ * graduations lisibles) et bornable (ex. [0, 100] pour un pourcentage).
+ */
+export function paddedDomain(values, minSpan, [floor, ceil] = [-Infinity, Infinity], ticks = 4) {
+  const numbers = values.filter((v) => Number.isFinite(v));
+  if (numbers.length === 0) return ["auto", "auto"];
+  const lo = Math.min(...numbers);
+  const hi = Math.max(...numbers);
+  const span = Math.max(hi - lo, minSpan) * 1.2;
+  const step = niceStep(span / ticks);
+  let start = Math.floor(((lo + hi) / 2 - span / 2) / step) * step;
+  if (start + ticks * step < hi) start += step;
+  start = Math.max(floor, start);
+  return [start, Math.min(ceil, start + ticks * step)];
+}
+
+export function formatDelta(delta, decimals = 0) {
+  const rounded = Number(delta.toFixed(decimals));
+  if (rounded === 0) return null;
+  const sign = rounded > 0 ? "+" : "−";
+  return `${sign}${numberFormat.format(Math.abs(rounded))}`;
 }

@@ -10,7 +10,7 @@ import {
   freshness,
   LEVEL_COLORS,
 } from "./format.js";
-import { REFRESH_MS, useDashboard } from "./useDashboard.js";
+import { REFRESH_MS, simulatedCollection, useDashboard } from "./useDashboard.js";
 
 const NOW = new Date("2026-12-04T10:00:00Z").getTime();
 
@@ -150,5 +150,32 @@ describe("useDashboard", () => {
     await act(() => result.current.refresh());
     expect(loader).toHaveBeenCalledTimes(2);
     spy.mockRestore();
+  });
+});
+
+describe("origine du chargement et simulation", () => {
+  it("distingue premier chargement, filtres et actualisation", async () => {
+    const sample = { ingestion: { finished_at: "2026-01-01T00:00:00Z" }, overview: { kpis: { critical: 1 } } };
+    const loader = vi.fn().mockResolvedValue(sample);
+    const { result, rerender } = renderHook(({ f }) => useDashboard(f, { loader, autoRefresh: false }),
+      { initialProps: { f: DEFAULT_FILTERS } });
+    await waitFor(() => expect(result.current.data).toEqual(sample));
+    expect(result.current.origin).toBe("refresh");
+    rerender({ f: { ...DEFAULT_FILTERS, batteryMax: 20 } });
+    await waitFor(() => expect(result.current.origin).toBe("filters"));
+    await act(() => result.current.refresh());
+    expect(result.current.origin).toBe("refresh");
+    expect(typeof result.current.simulateCollection).toBe("function");
+    act(() => result.current.simulateCollection());
+    expect(result.current.data.overview.kpis.critical).toBe(8);
+  });
+
+  it("simule une collecte plausible sans toucher aux autres données", () => {
+    const data = { ingestion: { finished_at: "2026-01-01T00:00:00Z" }, vehicles: { count: 1 },
+                   overview: { kpis: { available: 5, critical: 3, avg_battery_pct: null, total: 9 } } };
+    const next = simulatedCollection(data);
+    expect(next.ingestion.finished_at).not.toBe(data.ingestion.finished_at);
+    expect(next.overview.kpis).toEqual({ available: 0, critical: 10, avg_battery_pct: null, total: 9 });
+    expect(next.vehicles).toBe(data.vehicles);
   });
 });

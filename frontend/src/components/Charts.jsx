@@ -14,21 +14,27 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { LEVEL_COLORS, STATUS_LABELS, formatTime } from "../lib/format.js";
+import { LEVEL_COLORS, STATUS_LABELS, formatNumber, formatTime, paddedDomain } from "../lib/format.js";
+import { PALETTE } from "../theme.js";
 
-const AXIS = { stroke: "#7d8799", fontSize: 11 };
-const GRID = <CartesianGrid stroke="#263042" strokeDasharray="3 3" vertical={false} />;
-const TOOLTIP = { contentStyle: { background: "#121a26", border: "1px solid #2b364a", borderRadius: 8 } };
-const STATUS_COLORS = { available: "#3ddc84", reserved: "#5aa9ff", disabled: "#8a94a6" };
+const AXIS = { stroke: PALETTE.muted, fontSize: 12, tickLine: false };
+const GRID = <CartesianGrid stroke={PALETTE.line} strokeDasharray="3 3" vertical={false} />;
+const TOOLTIP = {
+  contentStyle: { background: PALETTE.panel2, border: `1px solid ${PALETTE.line}`, borderRadius: 8 },
+  labelStyle: { color: PALETTE.text },
+  cursor: { fill: "rgba(232, 255, 90, 0.06)" },
+};
+const STATUS_COLORS = { available: PALETTE.ok, reserved: PALETTE.info, disabled: PALETTE.neutral };
 
-function ChartCard({ title, sub, children }) {
+function ChartCard({ title, sub, footer, label, children }) {
   return (
     <article className="panel chart">
       <h2>{title}</h2>
       {sub && <p className="panel-sub">{sub}</p>}
-      <div className="chart-body">
+      <div className="chart-body" role="img" aria-label={label}>
         <ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer>
       </div>
+      {footer}
     </article>
   );
 }
@@ -42,37 +48,57 @@ function EmptyHistory({ title, message }) {
   );
 }
 
+const describe = (rows, key = "label") =>
+  rows.map((r) => `${r[key]} : ${formatNumber(r.count)}`).join(", ");
+
 export function DistributionCharts({ overview }) {
   const statuses = overview.status_breakdown.map((s) => ({ ...s, label: STATUS_LABELS[s.status] }));
   return (
     <>
-      <ChartCard title="Niveaux de batterie" sub="Tranches de 10 %">
+      <ChartCard title="Niveaux de batterie" sub="Tranches de 10 %"
+                 label={`Véhicules par tranche de batterie. ${describe(overview.battery_distribution)}`}>
         <BarChart data={overview.battery_distribution}>
           {GRID}
-          <XAxis dataKey="label" {...AXIS} interval={0} angle={-30} textAnchor="end" height={45} />
-          <YAxis {...AXIS} allowDecimals={false} />
-          <Tooltip {...TOOLTIP} formatter={(v) => [v, "véhicules"]} />
+          <XAxis dataKey="label" {...AXIS} interval={0} angle={-30} textAnchor="end" height={48} />
+          <YAxis {...AXIS} allowDecimals={false} width={44} />
+          <Tooltip {...TOOLTIP} formatter={(v) => [formatNumber(v), "véhicules"]} />
           <Bar isAnimationActive={false} dataKey="count" radius={[4, 4, 0, 0]}>
             {overview.battery_distribution.map((b) => <Cell key={b.label} fill={LEVEL_COLORS[b.level]} />)}
           </Bar>
         </BarChart>
       </ChartCard>
 
-      <ChartCard title="Distribution des autonomies" sub="Tranches de 10 km">
+      <ChartCard title="Distribution des autonomies" sub="Tranches de 10 km"
+                 label={`Véhicules par tranche d'autonomie. ${describe(overview.range_distribution)}`}>
         <BarChart data={overview.range_distribution}>
           {GRID}
-          <XAxis dataKey="label" {...AXIS} interval={0} angle={-30} textAnchor="end" height={45} />
-          <YAxis {...AXIS} allowDecimals={false} />
-          <Tooltip {...TOOLTIP} formatter={(v) => [v, "véhicules"]} />
-          <Bar isAnimationActive={false} dataKey="count" fill="#5aa9ff" radius={[4, 4, 0, 0]} />
+          <XAxis dataKey="label" {...AXIS} interval={0} angle={-30} textAnchor="end" height={48} />
+          <YAxis {...AXIS} allowDecimals={false} width={44} />
+          <Tooltip {...TOOLTIP} formatter={(v) => [formatNumber(v), "véhicules"]} />
+          <Bar isAnimationActive={false} dataKey="count" fill={PALETTE.info} radius={[4, 4, 0, 0]} />
         </BarChart>
       </ChartCard>
 
-      <ChartCard title="Répartition des statuts" sub="Désactivé prime sur réservé">
+      <ChartCard
+        title="Répartition des statuts"
+        sub="Désactivé prime sur réservé"
+        label={`Répartition des statuts. ${describe(statuses)}`}
+        footer={(
+          <ul className="chart-legend">
+            {statuses.map((s) => (
+              <li key={s.status}>
+                <span className="swatch" style={{ background: STATUS_COLORS[s.status] }} />
+                {s.label}
+                <strong>{formatNumber(s.count)}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+      >
         <PieChart>
-          <Tooltip {...TOOLTIP} />
-          <Pie isAnimationActive={false} data={statuses} dataKey="count" nameKey="label" innerRadius="55%" outerRadius="80%"
-               paddingAngle={2} stroke="#111925" label={({ label, count }) => (count ? `${label} ${count}` : "")}>
+          <Tooltip {...TOOLTIP} formatter={(v, name) => [formatNumber(v), name]} />
+          <Pie isAnimationActive={false} data={statuses} dataKey="count" nameKey="label"
+               innerRadius="58%" outerRadius="82%" paddingAngle={2} stroke={PALETTE.panel}>
             {statuses.map((s) => <Cell key={s.status} fill={STATUS_COLORS[s.status]} />)}
           </Pie>
         </PieChart>
@@ -95,39 +121,50 @@ export function HistoryCharts({ points, error }) {
     );
   }
   const data = points.map((p) => ({ ...p, time: formatTime(p.captured_at) }));
+  const last = data[data.length - 1];
+  // Échelles honnêtes : une variation de 0,1 point ne doit pas ressembler à un effondrement
+  const batteryDomain = paddedDomain(data.map((p) => p.avg_battery_pct), 10, [0, 100]);
+  const availableDomain = paddedDomain(data.map((p) => p.available),
+    Math.max(50, Math.round((last.available ?? 0) * 0.05)), [0, Infinity]);
+  const maxRain = Math.max(...data.map((p) => p.precipitation_mm ?? 0));
+
   return (
     <>
-      <ChartCard title="Évolution de la batterie moyenne" sub="Toute la flotte, %">
+      <ChartCard title="Évolution de la batterie moyenne" sub="Toute la flotte, %"
+                 label={`Batterie moyenne de ${data[0].avg_battery_pct} % à ${last.avg_battery_pct} % sur la période`}>
         <LineChart data={data}>
           {GRID}
           <XAxis dataKey="time" {...AXIS} minTickGap={30} />
-          <YAxis {...AXIS} domain={["auto", "auto"]} />
+          <YAxis {...AXIS} domain={batteryDomain} width={44} />
           <Tooltip {...TOOLTIP} />
-          <Line isAnimationActive={false} type="monotone" dataKey="avg_battery_pct" name="Batterie moy. (%)" stroke="#e8ff5a"
-                dot={false} strokeWidth={2} />
+          <Line isAnimationActive={false} type="monotone" dataKey="avg_battery_pct" name="Batterie moy. (%)"
+                stroke={PALETTE.accent} dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
 
-      <ChartCard title="Évolution des véhicules critiques" sub="Batterie < 20 %">
+      <ChartCard title="Évolution des véhicules critiques" sub="Batterie < 20 %"
+                 label={`Véhicules critiques de ${data[0].critical} à ${last.critical} sur la période`}>
         <LineChart data={data}>
           {GRID}
           <XAxis dataKey="time" {...AXIS} minTickGap={30} />
-          <YAxis {...AXIS} allowDecimals={false} />
+          <YAxis {...AXIS} allowDecimals={false} domain={[0, "auto"]} width={44} />
           <Tooltip {...TOOLTIP} />
-          <Line isAnimationActive={false} type="stepAfter" dataKey="critical" name="Critiques" stroke={LEVEL_COLORS.critical}
-                dot={false} strokeWidth={2} />
+          <Line isAnimationActive={false} type="stepAfter" dataKey="critical" name="Critiques"
+                stroke={LEVEL_COLORS.critical} dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
 
-      <ChartCard title="Disponibilité et pluie" sub="Véhicules disponibles vs précipitations (mm)">
+      <ChartCard title="Disponibilité et pluie" sub="Véhicules disponibles vs précipitations (mm)"
+                 label={`Véhicules disponibles de ${data[0].available} à ${last.available}, pluie jusqu'à ${maxRain} mm`}>
         <ComposedChart data={data}>
           {GRID}
           <XAxis dataKey="time" {...AXIS} minTickGap={30} />
-          <YAxis yAxisId="left" {...AXIS} domain={["auto", "auto"]} />
-          <YAxis yAxisId="right" orientation="right" {...AXIS} />
+          <YAxis yAxisId="left" {...AXIS} domain={availableDomain} width={52} />
+          <YAxis yAxisId="right" orientation="right" {...AXIS} domain={[0, Math.max(2, Math.ceil(maxRain))]}
+                 width={32} />
           <Tooltip {...TOOLTIP} />
-          <Area isAnimationActive={false} yAxisId="right" type="monotone" dataKey="precipitation_mm" name="Pluie (mm)"
-                fill="#5aa9ff" fillOpacity={0.25} stroke="#5aa9ff" />
+          <Area isAnimationActive={false} yAxisId="right" type="monotone" dataKey="precipitation_mm"
+                name="Pluie (mm)" fill={PALETTE.info} fillOpacity={0.25} stroke={PALETTE.info} />
           <Line isAnimationActive={false} yAxisId="left" type="monotone" dataKey="available" name="Disponibles"
                 stroke={LEVEL_COLORS.ok} dot={false} strokeWidth={2} />
         </ComposedChart>

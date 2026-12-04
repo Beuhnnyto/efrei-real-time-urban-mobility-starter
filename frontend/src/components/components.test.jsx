@@ -11,8 +11,10 @@ import ZonesPanel from "./ZonesPanel.jsx";
 
 // Leaflet et Recharts dépendent du canvas et de la mise en page réelle : remplacés ici
 vi.mock("./FleetMap.jsx", () => ({
-  default: ({ vehicles, focus }) => (
-    <div data-testid="map">{vehicles.length} marqueurs{focus ? ` · focus ${focus.zoom}` : ""}</div>
+  default: ({ vehicles, focus, selectedZoneId }) => (
+    <div data-testid="map">
+      {vehicles.length} marqueurs{focus ? ` · focus ${focus.zoom}` : ""}{selectedZoneId ? ` · zone ${selectedZoneId}` : ""}
+    </div>
   ),
 }));
 vi.mock("./Charts.jsx", () => ({
@@ -55,11 +57,27 @@ describe("Header", () => {
     };
     render(<Header ingestion={ingestion} autoRefresh onToggleAuto={onToggleAuto} onRefresh={onRefresh} loading={false} />);
     expect(screen.getByText(/il y a 2 min/)).toHaveClass("chip");
+    expect(document.querySelector(".dot-pulse")).toBeNull();
     expect(screen.getByText(/5.6 °C/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Actualiser" }));
     await userEvent.click(screen.getByLabelText("Auto (60 s)"));
     expect(onRefresh).toHaveBeenCalledOnce();
     expect(onToggleAuto).toHaveBeenCalledOnce();
+  });
+
+  it("émet une onde quand une nouvelle collecte arrive", () => {
+    const props = { autoRefresh: true, onToggleAuto: vi.fn(), onRefresh: vi.fn(), loading: false };
+    const first = { finished_at: new Date(Date.now() - 60000).toISOString(), weather: null };
+    const { rerender } = render(<Header ingestion={first} {...props} />);
+    expect(document.querySelector(".dot-pulse")).toBeNull();
+    rerender(<Header ingestion={{ ...first, finished_at: new Date().toISOString() }} {...props} />);
+    expect(document.querySelector(".dot-pulse")).not.toBeNull();
+  });
+
+  it("reste neutre tant que la première réponse n'est pas arrivée", () => {
+    render(<Header ingestion={undefined} autoRefresh onToggleAuto={vi.fn()} onRefresh={vi.fn()} loading />);
+    expect(screen.getByText("Recherche de la dernière collecte…")).toBeInTheDocument();
+    expect(screen.queryByText(/jamais/)).toBeNull();
   });
 
   it("signale l'absence d'ingestion et le chargement", () => {
@@ -120,6 +138,20 @@ describe("ZonesPanel et VehicleTable", () => {
     expect(screen.getByText(/Aucune zone prioritaire/)).toBeInTheDocument();
   });
 
+  it("propose de réinitialiser quand les filtres ne laissent aucun véhicule", async () => {
+    const onReset = vi.fn();
+    render(<VehicleTable vehicles={[]} total={0} onSelect={vi.fn()} onReset={onReset} />);
+    expect(screen.getByText("Aucun véhicule ne correspond à ces filtres.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Réinitialiser les filtres" }));
+    expect(onReset).toHaveBeenCalledOnce();
+  });
+
+  it("marque la zone sélectionnée", () => {
+    render(<ZonesPanel zones={ZONES} selectedId="2:2" onSelect={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Centrer la carte sur la zone 2" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Centrer la carte sur la zone 1" })).not.toHaveAttribute("aria-current");
+  });
+
   it("affiche les véhicules et sélectionne au clic ou au clavier", async () => {
     const onSelect = vi.fn();
     render(<VehicleTable vehicles={[VEHICLE, { ...VEHICLE, vehicle_id: "x2", status: "custom" }]} total={2} onSelect={onSelect} />);
@@ -154,9 +186,20 @@ describe("App", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Centrer la carte sur la zone 1" }));
     expect(screen.getByTestId("map")).toHaveTextContent("focus 16");
+    expect(screen.getByTestId("map")).toHaveTextContent("zone 1:1");
     await userEvent.click(screen.getByText("e059e0ee"));
     expect(screen.getByTestId("map")).toHaveTextContent("focus 18");
     await userEvent.click(screen.getByLabelText("Auto (60 s)"));
+  });
+
+  it("réinitialise les filtres depuis l'état vide du tableau", async () => {
+    const empty = { ...data, vehicles: { count: 0, items: [] } };
+    const loader = vi.fn().mockResolvedValue(empty);
+    render(<App loader={loader} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Batterie < 20 %" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Réinitialiser les filtres" }));
+    await waitFor(() => expect(loader).toHaveBeenLastCalledWith(
+      expect.objectContaining({ batteryMax: 100 }), expect.anything()));
   });
 
   it("affiche une alerte quand l'API est indisponible", async () => {
