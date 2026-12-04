@@ -5,7 +5,7 @@
 # - installe K3s SANS Traefik ni ServiceLB : aucun Service n'est publié sur l'IP
 #   publique (ServiceLB/NodePort contourneraient ufw via iptables) ;
 # - n'ouvre que SSH (22) : API Kubernetes, dashboard, Grafana et Prometheus ne sont
-#   joignables qu'au travers d'un tunnel SSH (scripts/tunnel.sh, Jenkins) ;
+#   joignables qu'au travers d'un tunnel SSH (scripts/tunnel.sh, CI GitHub Actions) ;
 # - copie un kubeconfig pour l'utilisateur de déploiement.
 set -euo pipefail
 DEPLOY_USER="${1:?usage: vps-bootstrap.sh <utilisateur_deploiement>}"
@@ -41,6 +41,5 @@ install -m 600 -o "$DEPLOY_USER" -g "$DEPLOY_USER" /etc/rancher/k3s/k3s.yaml "/h
 kubectl get nodes -o wide
 echo
 echo "K3s prêt. Étapes suivantes :"
-echo " 1. ajouter la clé publique Jenkins dans /home/$DEPLOY_USER/.ssh/authorized_keys"
-echo " 2. enregistrer /home/$DEPLOY_USER/.kube/config comme credential Jenkins 'vps-kubeconfig'"
-echo "    (server: https://127.0.0.1:6443 — c'est le tunnel SSH qui le rend joignable)"
+echo " 1. ajouter la clé publique de la CI dans /home/$DEPLOY_USER/.ssh/authorized_keys"
+echo " 2. renseigner les secrets GitHub Actions (docs/ci-cd.md)"

@@ -77,7 +77,8 @@ src/voltaire/
 tests/            pytest (unitaires + API via TestClient, sans base requise)
 frontend/         dashboard React (Vite, Recharts, React Leaflet, Vitest)
 k8s/base          manifests applicatifs ; k8s/monitoring ; k8s/overlays/vps
-ci/               Jenkins outillé + SonarQube (docker compose) et configuration Sonar
+ci/               SonarQube local (docker compose) et configuration de la Quality Gate
+.github/workflows CI/CD GitHub Actions
 scripts/          bootstrap VPS, secrets, déploiement, vérification, rollback, scénarios Cassandra
 ```
 

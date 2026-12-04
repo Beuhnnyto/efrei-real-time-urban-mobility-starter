@@ -1,5 +1,5 @@
 # Configuration non sensible. Le mot de passe PostgreSQL vit dans le Secret
-# `voltaire-secrets`, créé hors Git (scripts/create-secrets.sh ou Jenkins).
+# `voltaire-secrets`, créé hors Git (scripts/create-secrets.sh, appelé par la CI).
 apiVersion: v1
 kind: ConfigMap
 metadata:

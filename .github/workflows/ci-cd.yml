@@ -1,0 +1,205 @@
+# Chaîne CI/CD Voltaire : push → lint/tests → SonarQube (Quality Gate bloquante) →
+# images Docker Hub taguées <version>-<commit> → déploiement K3s sur le VPS par SSH
+# → vérification (retour arrière automatique si elle échoue).
+#
+# Secrets du dépôt (Settings → Secrets and variables → Actions) :
+#   DOCKERHUB_USERNAME, DOCKERHUB_TOKEN   compte Docker Hub + access token
+#   VPS_HOST, VPS_SSH_KEY, VPS_KNOWN_HOSTS IP du VPS, clé privée de l'utilisateur deploy, empreinte SSH
+#   POSTGRES_PASSWORD, GRAFANA_ADMIN_PASSWORD
+name: ci-cd
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "24"
+
+jobs:
+  tests:
+    name: Lint et tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check src tests
+      - name: Tests Python + couverture
+        run: uv run pytest --cov --cov-report=xml:coverage.xml --cov-report=term --junitxml=junit-python.xml -o addopts=""
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Tests frontend + couverture
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx vitest run --coverage --reporter=default --reporter=junit --outputFile.junit=../junit-frontend.xml
+      - name: Chemins LCOV relatifs à la racine (SonarQube)
+        run: sed -i 's#^SF:src/#SF:frontend/src/#' frontend/coverage/lcov.info
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rapports
+          path: |
+            coverage.xml
+            junit-*.xml
+            frontend/coverage/lcov.info
+
+  qualite:
+    name: SonarQube + Quality Gate
+    needs: tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: rapports
+      - name: Démarrer un SonarQube éphémère
+        run: |
+          sudo sysctl -w vm.max_map_count=524288
+          docker run -d --name sonarqube -p 9000:9000 sonarqube:26.11.0.134175-community
+          for i in $(seq 1 90); do
+            curl -s localhost:9000/api/system/status | grep -q '"UP"' && break
+            sleep 5
+          done
+          curl -s localhost:9000/api/system/status
+      - name: Créer la Quality Gate « voltaire-gate » et un token
+        run: |
+          PW="ci-$(openssl rand -hex 12)"
+          curl -fsS -u admin:admin -X POST localhost:9000/api/users/change_password \
+            -d login=admin -d previousPassword=admin -d "password=$PW"
+          TOKEN=$(curl -fsS -u "admin:$PW" -X POST localhost:9000/api/user_tokens/generate -d name=ci \
+            | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+          echo "::add-mask::$TOKEN"
+          echo "SONAR_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          SONAR_URL=http://localhost:9000 SONAR_TOKEN=$TOKEN ci/sonar-setup.sh
+      - name: Analyse (le scanner échoue si la gate n'est pas Passed)
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+          curl -fsSLo scanner.zip https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.5.0.16571-linux-x64.zip
+          unzip -q scanner.zip
+          ./sonar-scanner-8.5.0.16571-linux-x64/bin/sonar-scanner \
+            -Dsonar.host.url=http://localhost:9000 -Dsonar.token="$SONAR_TOKEN" \
+            -Dsonar.projectVersion="$VERSION-${GITHUB_SHA::7}" \
+            -Dsonar.qualitygate.wait=true -Dsonar.qualitygate.timeout=600
+      - name: Résumé de la Quality Gate
+        if: always()
+        run: |
+          curl -s -H "Authorization: Bearer $SONAR_TOKEN" \
+            "localhost:9000/api/qualitygates/project_status?projectKey=voltaire-urban-mobility" \
+            | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["projectStatus"]
+          print("## Quality Gate : " + d["status"])
+          print("| Condition | Valeur | Statut |\n|---|---|---|")
+          for c in d["conditions"]:
+              print("| %s | %s | %s |" % (c["metricKey"], c.get("actualValue"), c["status"]))
+          ' >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    name: Build et publication Docker Hub
+    needs: qualite
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+          echo "tag=$VERSION-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Connexion Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Image API
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name == 'push' }}
+          build-args: |
+            VERSION=${{ steps.tag.outputs.tag }}
+            VCS_REF=${{ github.sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME || 'local' }}/voltaire-api:${{ steps.tag.outputs.tag }}
+            ${{ secrets.DOCKERHUB_USERNAME || 'local' }}/voltaire-api:latest
+      - name: Image dashboard
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          push: ${{ github.event_name == 'push' }}
+          build-args: |
+            VERSION=${{ steps.tag.outputs.tag }}
+            VCS_REF=${{ github.sha }}
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME || 'local' }}/voltaire-dashboard:${{ steps.tag.outputs.tag }}
+            ${{ secrets.DOCKERHUB_USERNAME || 'local' }}/voltaire-dashboard:latest
+
+  deploiement:
+    name: Déploiement K3s (VPS) et vérification
+    needs: images
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    environment: production
+    env:
+      TAG: ${{ needs.images.outputs.tag }}
+      IMAGE_REPO: docker.io/${{ secrets.DOCKERHUB_USERNAME }}
+      VPS: deploy@${{ secrets.VPS_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Clé SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Copier manifests et scripts sur le VPS
+        run: |
+          ssh "$VPS" 'rm -rf ~/voltaire && mkdir -p ~/voltaire'
+          scp -rq k8s scripts "$VPS":~/voltaire/
+      - name: Secrets Kubernetes et déploiement
+        env:
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          # Les secrets passent par l'entrée standard, jamais par la ligne de commande distante
+          { printf 'export POSTGRES_PASSWORD=%q GRAFANA_ADMIN_PASSWORD=%q IMAGE_REPO=%q TAG=%q\n' \
+              "$POSTGRES_PASSWORD" "$GRAFANA_ADMIN_PASSWORD" "$IMAGE_REPO" "$TAG"
+            echo 'export KUBECONFIG=~/.kube/config; cd ~/voltaire && scripts/create-secrets.sh && scripts/deploy.sh'
+          } | ssh "$VPS" bash -s
+      - name: Vérification (retour arrière si échec)
+        run: |
+          cat <<'EOS' | ssh "$VPS" bash -s -- "$TAG"
+          set -u
+          export KUBECONFIG=~/.kube/config; cd ~/voltaire
+          kubectl -n voltaire port-forward svc/voltaire-dashboard 18080:80 >/tmp/pf.log 2>&1 &
+          PF=$!; sleep 3
+          if APP_URL=http://127.0.0.1:18080 EXPECTED_BUILD="$1" scripts/verify.sh; then
+            kill $PF; exit 0
+          fi
+          kill $PF; echo "Vérification en échec : retour à la révision précédente"
+          scripts/rollback.sh; exit 1
+          EOS
+      - name: Résumé
+        if: success()
+        run: |
+          {
+            echo "## Déployé : \`$TAG\`"
+            echo "- \`$IMAGE_REPO/voltaire-api:$TAG\`"
+            echo "- \`$IMAGE_REPO/voltaire-dashboard:$TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"

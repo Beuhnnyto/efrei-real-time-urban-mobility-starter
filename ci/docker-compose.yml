@@ -1,20 +1,9 @@
-# Plateforme CI locale ou sur une machine dédiée : Jenkins + SonarQube.
+# SonarQube local, pour analyser hors GitHub Actions (la CI lance son propre SonarQube éphémère).
 #   sudo sysctl -w vm.max_map_count=524288   # exigé par SonarQube (Elasticsearch)
 #   cp ci/.env.example ci/.env && docker compose -f ci/docker-compose.yml up -d --build
 name: voltaire-ci
 
 services:
-  jenkins:
-    build: ./jenkins
-    ports: ["8088:8080"]
-    group_add: ["${DOCKER_GID:-999}"]   # accès au socket Docker de l'hôte (build des images)
-    environment:
-      JAVA_OPTS: -Djenkins.install.runSetupWizard=true
-    volumes:
-      - jenkins_home:/var/jenkins_home
-      - /var/run/docker.sock:/var/run/docker.sock
-    restart: unless-stopped
-
   sonarqube:
     image: sonarqube:26.11.0.134175-community
     ports: ["9000:9000"]
@@ -38,7 +27,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  jenkins_home:
   sonar_data:
   sonar_extensions:
   sonar_db:

@@ -14,7 +14,7 @@ resources:
   - collector.yaml
   - dashboard.yaml
   - networkpolicies.yaml
-# Les noms d'images sont réécrits par l'overlay / le Jenkinsfile (registre + tag du commit)
+# Les noms d'images sont réécrits par scripts/deploy.sh (registre + tag du commit)
 images:
   - name: voltaire-api
     newTag: dev

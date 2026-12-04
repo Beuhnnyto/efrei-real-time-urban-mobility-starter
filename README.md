@@ -10,7 +10,7 @@ Open-Meteo, garde l'état courant dans **PostgreSQL** et l'historique dans un cl
 RF=3**, et l'expose dans un tableau de bord **React** qui répond à une question opérationnelle :
 *quels vélos recharger, et dans quel ordre ?*
 
-Toute la chaîne est industrialisée : un push sur `dev` déclenche **Jenkins** (lint, tests,
+Toute la chaîne est industrialisée : un push sur `dev` déclenche **GitHub Actions** (lint, tests,
 **SonarQube** + Quality Gate bloquant), construit et publie les images sur **Docker Hub**
 (tag `<version>-<commit>`), les déploie sur **K3s** (VPS) puis vérifie le déploiement, avec retour
 arrière automatique. **Prometheus/Grafana** supervisent le tout.
@@ -55,7 +55,7 @@ Détails : [docs/architecture.md](docs/architecture.md).
 | Backend | FastAPI, prometheus-client |
 | Dashboard | React 19, Recharts, React Leaflet (Vite, Vitest) |
 | Qualité | pytest + coverage, Vitest, ruff, SonarQube (Quality Gate `voltaire-gate`) |
-| CI/CD | Jenkins (Jenkinsfile déclaratif), Docker, Docker Hub |
+| CI/CD | GitHub Actions (`.github/workflows/ci-cd.yml`), Docker, Docker Hub |
 | Déploiement | K3s sur VPS (aucun port public hors SSH), manifests Kustomize |
 | Supervision | Prometheus, kube-state-metrics, cAdvisor, Grafana |
 
@@ -127,7 +127,7 @@ Cas d'usage « véhicules < 20 % » : bouton **Batterie < 20 %** du dashboard, o
 | [docs/architecture.md](docs/architecture.md) | composants, rôle de chaque base, organisation du dépôt, choix |
 | [docs/etl.md](docs/etl.md) | structure réelle des sources, règles de nettoyage, résilience |
 | [docs/qualite.md](docs/qualite.md) | tests, couverture, exclusions justifiées, Quality Gate |
-| [docs/jenkins.md](docs/jenkins.md) | plateforme CI, credentials requis, étapes du pipeline |
+| [docs/ci-cd.md](docs/ci-cd.md) | workflow GitHub Actions, secrets requis, étapes du pipeline |
 | [docs/deploiement.md](docs/deploiement.md) | VPS K3s, déploiement, mise à jour, **rollback** |
 | [docs/cassandra.md](docs/cassandra.md) | keyspace RF=3, topologie, RF vs CL, protocole et résultats des tests |
 | [docs/monitoring.md](docs/monitoring.md) | métriques, dashboard Grafana, alertes |

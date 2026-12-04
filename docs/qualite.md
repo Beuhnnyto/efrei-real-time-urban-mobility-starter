@@ -46,7 +46,7 @@ et duplications) :
 
 Configuration : [`sonar-project.properties`](../sonar-project.properties). Rapports consommés :
 `coverage.xml` (Cobertura, chemins relatifs), `junit-python.xml`, `frontend/coverage/lcov.info`
-(chemins réécrits en `frontend/src/...` par le Jenkinsfile).
+(chemins réécrits en `frontend/src/...` par le workflow CI).
 
 Quality Gate `voltaire-gate`, créée par [`ci/sonar-setup.sh`](../ci/sonar-setup.sh) sur le code
 **global** (et pas seulement le nouveau code, pour que le seuil de 80 % soit visible) :
@@ -60,17 +60,11 @@ Quality Gate `voltaire-gate`, créée par [`ci/sonar-setup.sh`](../ci/sonar-setu
 | Maintenabilité (dette) | note > A |
 | Security hotspots revus | < 100 % |
 
-Dans Jenkins, le scanner est lancé avec `sonar.qualitygate.wait=true` : il attend le calcul de la
-gate et sort en erreur si elle n'est pas *Passed*, ce qui arrête le pipeline (pas de build, de
-publication ni de déploiement). Cette méthode évite un webhook SonarQube → Jenkins, que SonarQube
-refuse par défaut vers une adresse privée (protection SSRF). L'analyse porte le tag
-`<version>-<commit>` comme `sonar.projectVersion`, ce qui relie le rapport à la version exacte
-construite.
-
-> Variante possible : étape `waitForQualityGate abortPipeline: true` + webhook vers
-> `http://jenkins:8080/sonarqube-webhook/`. Sur un réseau CI privé, cela impose de désactiver la
-> validation des webhooks locaux dans SonarQube (*Administration → Security*) : décision à prendre
-> en connaissance de cause, non nécessaire ici.
+Dans GitHub Actions, un SonarQube éphémère est lancé dans le job `qualite`, la gate y est créée par
+`ci/sonar-setup.sh`, puis le scanner tourne avec `sonar.qualitygate.wait=true` : il attend le calcul
+de la gate et sort en erreur si elle n'est pas *Passed*, ce qui arrête le workflow (pas de build,
+de publication ni de déploiement). L'analyse porte le tag `<version>-<commit>` comme
+`sonar.projectVersion`, ce qui relie le rapport à la version exacte construite.
 
 ## Lint
 

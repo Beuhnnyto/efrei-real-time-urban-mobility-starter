@@ -4,7 +4,7 @@
 
 - VPS Ubuntu 24.04 / Debian 12, **8 Go de RAM et 4 vCPU minimum** (3 JVM Cassandra à 512 Mo de
   heap + Prometheus), 40 Go de disque, IP publique, accès SSH root ;
-- comptes Docker Hub et GitHub ; Jenkins configuré (voir [jenkins.md](jenkins.md)).
+- comptes Docker Hub et GitHub ; secrets GitHub Actions renseignés (voir [ci-cd.md](ci-cd.md)).
 
 Budget mémoire (requests) : Cassandra 3 × 1 Gi, PostgreSQL 256 Mi, API 2 × 256 Mi, dashboard
 2 × 32 Mi, collecteur 384 Mi (toutes les 5 min), Prometheus 256 Mi, Grafana 128 Mi,
@@ -19,9 +19,8 @@ ssh root@<IP> 'bash vps-bootstrap.sh deploy'
 
 Le script installe K3s `v1.36.7+k3s1` (`local-path` pour les PVC) **sans Traefik ni ServiceLB**, active
 le pare-feu (**SSH seul** : ni l'API Kubernetes, ni le dashboard, ni Grafana ne sont exposés), crée l'utilisateur
-`deploy` et son kubeconfig. Ajoutez ensuite la clé publique Jenkins dans
-`/home/deploy/.ssh/authorized_keys` et enregistrez `/home/deploy/.kube/config` comme credential
-Jenkins `vps-kubeconfig`.
+`deploy` et son kubeconfig. Ajoutez ensuite la clé publique de la CI dans
+`/home/deploy/.ssh/authorized_keys` (secret `VPS_SSH_KEY` côté GitHub).
 
 Depuis votre poste, accès au cluster par tunnel :
 
@@ -35,7 +34,7 @@ kubectl get nodes
 
 ## 2. Premier déploiement
 
-Automatique au premier push sur `dev` (Jenkins). À la main, avec les mêmes scripts :
+Automatique à chaque push sur `dev` (GitHub Actions). À la main, avec les mêmes scripts :
 
 ```bash
 POSTGRES_PASSWORD='…' GRAFANA_ADMIN_PASSWORD='…' scripts/create-secrets.sh
@@ -98,7 +97,7 @@ kubectl -n voltaire logs job/$(kubectl -n voltaire get jobs -o name | tail -1 | 
 
 ## 4. Mise à jour
 
-Chaque commit validé sur `dev` produit des images `<version>-<commit>` et Jenkins exécute
+Chaque commit validé sur `dev` produit des images `<version>-<commit>` et GitHub Actions exécute
 `scripts/deploy.sh` avec ce tag : `RollingUpdate` avec `maxUnavailable: 0` (zéro interruption pour
 l'API et le dashboard), le CronJob prend la nouvelle image à la collecte suivante.
 
@@ -110,17 +109,17 @@ Pour une nouvelle version fonctionnelle : incrémenter `version` dans `pyproject
 Deux mécanismes complémentaires :
 
 1. **Déclaratif (recommandé)** — redéployer le tag précédent, connu dans Docker Hub et dans
-   l'historique Jenkins :
+   l'historique des runs GitHub Actions :
 
    ```bash
    IMAGE_REPO=docker.io/<user> TAG=<tag précédent> scripts/deploy.sh
    ```
 
-   Couvre tout (API, dashboard **et** CronJob). Dans Jenkins : *Replay* / *Rebuild* du build
+   Couvre tout (API, dashboard **et** CronJob). Dans GitHub Actions : *Re-run* du run
    correspondant.
 
 2. **Rapide** — `scripts/rollback.sh` (`kubectl rollout undo` sur l'API et le dashboard, ou
-   `REVISION=n scripts/rollback.sh`). C'est ce que fait Jenkins automatiquement si la
+   `REVISION=n scripts/rollback.sh`). C'est ce que fait la CI automatiquement si la
    vérification post-déploiement échoue. `revisionHistoryLimit: 5` conserve 5 révisions.
 
 Les données (PVC PostgreSQL/Cassandra) ne sont jamais touchées par un rollback applicatif : le
