@@ -35,3 +35,4 @@ frontend/dist/
 frontend/coverage/
 k8s/overlays/*/secrets.env
 *.kubeconfig
+.deploy/
