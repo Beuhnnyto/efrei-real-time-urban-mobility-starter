@@ -21,6 +21,12 @@ Mesurée localement au moment du rendu :
 | `src/voltaire` (Python) | 99 % | 97 % |
 | `frontend/src` (hors exclusions) | 100 % | 93 % |
 
+Analyse SonarQube de référence (Community Build 26.11, version `1.0.0-2797e08` + correctif) :
+**Quality Gate Passed** — couverture globale 98,9 % (lignes 99,7 %), duplication 0,0 %, 0 bug,
+0 vulnérabilité, 0 code smell, ~2 200 lignes de code. La première analyse avait été **bloquée**
+par la gate (note sécurité B : règle `python:S5332`, adaptateur de relances monté aussi sur
+`http://`) ; corrigé en limitant la session HTTP à HTTPS.
+
 Seuils bloquants : `fail_under = 80` dans `pyproject.toml` (pytest échoue sous 80 %) et condition
 `coverage < 80` du Quality Gate SonarQube.
 
@@ -54,10 +60,17 @@ Quality Gate `voltaire-gate`, créée par [`ci/sonar-setup.sh`](../ci/sonar-setu
 | Maintenabilité (dette) | note > A |
 | Security hotspots revus | < 100 % |
 
-Dans Jenkins, `waitForQualityGate abortPipeline: true` arrête le pipeline (pas de build, de
-publication ni de déploiement) si la gate échoue. Le résultat arrive par le webhook SonarQube →
-`http://jenkins:8080/sonarqube-webhook/`, et l'analyse porte le tag `<version>-<commit>` comme
-`sonar.projectVersion`, ce qui relie le rapport à la version exacte construite.
+Dans Jenkins, le scanner est lancé avec `sonar.qualitygate.wait=true` : il attend le calcul de la
+gate et sort en erreur si elle n'est pas *Passed*, ce qui arrête le pipeline (pas de build, de
+publication ni de déploiement). Cette méthode évite un webhook SonarQube → Jenkins, que SonarQube
+refuse par défaut vers une adresse privée (protection SSRF). L'analyse porte le tag
+`<version>-<commit>` comme `sonar.projectVersion`, ce qui relie le rapport à la version exacte
+construite.
+
+> Variante possible : étape `waitForQualityGate abortPipeline: true` + webhook vers
+> `http://jenkins:8080/sonarqube-webhook/`. Sur un réseau CI privé, cela impose de désactiver la
+> validation des webhooks locaux dans SonarQube (*Administration → Security*) : décision à prendre
+> en connaissance de cause, non nécessaire ici.
 
 ## Lint
 

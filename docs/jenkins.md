@@ -22,7 +22,7 @@ docker compose -f ci/docker-compose.yml up -d --build
 
 1. **SonarQube** : *My Account → Security* → générer un token, puis
    `SONAR_URL=http://localhost:9000 SONAR_TOKEN=<token> ci/sonar-setup.sh`
-   (projet, Quality Gate `voltaire-gate`, webhook vers Jenkins).
+   (projet + Quality Gate `voltaire-gate` associée).
 2. **Jenkins → Manage Jenkins → System**
    - *SonarQube servers* : nom `sonarqube`, URL `http://sonarqube:9000`, token (credential *Secret text*).
    - *Global properties* : `DOCKERHUB_USER=<votre compte>`, `VPS_HOST=<IP ou DNS du VPS>`.
@@ -47,7 +47,7 @@ docker compose -f ci/docker-compose.yml up -d --build
 flowchart LR
   A[Checkout<br/>tag = version-commit] --> B[Préparation<br/>uv sync ∥ npm ci]
   B --> C[Lint ruff] --> D[Tests<br/>pytest ∥ vitest + couverture]
-  D --> E[Analyse SonarQube] --> F{Quality Gate}
+  D --> E[Analyse SonarQube] --> F{Quality Gate<br/>attendue par le scanner}
   F -- échec --> X[Pipeline arrêté]
   F -- OK --> G[Build images ∥] --> H[Smoke test] --> I[Push Docker Hub]
   I --> J[Déploiement K3s<br/>tunnel SSH] --> K{Vérification}
@@ -61,8 +61,7 @@ flowchart LR
 | Préparation | `uv sync --frozen` (lockfile respecté) en parallèle de `npm ci` |
 | Lint | `ruff check` |
 | Tests | pytest (`coverage.xml`, `junit-python.xml`) ∥ vitest (`lcov.info`, `junit-frontend.xml`), publiés dans Jenkins |
-| Analyse SonarQube | `sonar-scanner -Dsonar.projectVersion=$IMAGE_TAG` dans `withSonarQubeEnv` |
-| Quality Gate | `waitForQualityGate abortPipeline: true` (timeout 10 min) |
+| Analyse SonarQube + Quality Gate | `sonar-scanner -Dsonar.projectVersion=$IMAGE_TAG -Dsonar.qualitygate.wait=true` dans `withSonarQubeEnv` : le scanner attend le verdict (10 min max) et échoue si la gate n'est pas *Passed* |
 | Build Docker | `voltaire-api` et `voltaire-dashboard` en parallèle, labels OCI version/révision |
 | Smoke test | les images démarrent (`voltaire --help`, `nginx -v`) |
 | Publication | branches `dev`/`main` uniquement : push de `:$IMAGE_TAG` puis `:latest` |

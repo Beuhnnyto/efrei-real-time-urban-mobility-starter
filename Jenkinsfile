@@ -1,4 +1,4 @@
-// Pipeline Voltaire : commit -> tests -> SonarQube (Quality Gate bloquant) -> images
+// Pipeline Voltaire : commit -> tests -> SonarQube (Quality Gate bloquante) -> images
 // Docker Hub taguées <version>-<commit> -> déploiement K3s sur le VPS -> vérification
 // (retour arrière automatique si la vérification échoue).
 //
@@ -96,19 +96,18 @@ pipeline {
             }
         }
 
-        stage('Analyse SonarQube') {
+        stage('Analyse SonarQube + Quality Gate') {
             steps {
+                // Le scanner attend le verdict de la gate et échoue si elle n'est pas "Passed" :
+                // l'étape (donc le pipeline) s'arrête avant tout build/publication/déploiement.
+                // Pas de webhook SonarQube -> Jenkins nécessaire (refusé par défaut vers une IP privée).
                 withSonarQubeEnv('sonarqube') {
-                    sh "sonar-scanner -Dsonar.projectVersion=${env.IMAGE_TAG}"
-                }
-            }
-        }
-
-        stage('Quality Gate') {
-            steps {
-                // Le webhook SonarQube -> Jenkins débloque cette étape ; échec => pipeline arrêté
-                timeout(time: 10, unit: 'MINUTES') {
-                    waitForQualityGate abortPipeline: true
+                    sh """
+                      sonar-scanner \
+                        -Dsonar.projectVersion=${env.IMAGE_TAG} \
+                        -Dsonar.qualitygate.wait=true \
+                        -Dsonar.qualitygate.timeout=600
+                    """
                 }
             }
         }

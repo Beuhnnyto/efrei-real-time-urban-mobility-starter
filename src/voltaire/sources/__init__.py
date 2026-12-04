@@ -9,7 +9,7 @@ USER_AGENT = "Voltaire-EFREI-M2DE2/1.0 (+https://github.com/)"
 
 
 def build_session(retries: int = 3) -> requests.Session:
-    """Session HTTP avec relances exponentielles sur erreurs réseau et 429/5xx."""
+    """Session HTTPS uniquement, avec relances exponentielles sur erreurs réseau et 429/5xx."""
     session = requests.Session()
     retry = Retry(
         total=retries,
@@ -20,6 +20,5 @@ def build_session(retries: int = 3) -> requests.Session:
     )
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("https://", adapter)
-    session.mount("http://", adapter)
     session.headers["User-Agent"] = USER_AGENT
     return session

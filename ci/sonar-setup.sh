@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Configure SonarQube pour Voltaire via l'API Web (idempotent) :
-# projet, Quality Gate "voltaire-gate" et webhook vers Jenkins.
+# projet et Quality Gate "voltaire-gate" associée au projet.
 #   SONAR_URL=http://localhost:9000 SONAR_TOKEN=<token admin> ci/sonar-setup.sh
 set -euo pipefail
 : "${SONAR_URL:?}" "${SONAR_TOKEN:?}"
-JENKINS_WEBHOOK="${JENKINS_WEBHOOK:-http://jenkins:8080/sonarqube-webhook/}"
 PROJECT=voltaire-urban-mobility
 GATE=voltaire-gate
 
@@ -26,6 +25,4 @@ add_condition sqale_rating GT 1               # maintenabilité A (dette maîtri
 add_condition security_hotspots_reviewed LT 100
 
 api qualitygates/select -d "gateName=$GATE" -d "projectKey=$PROJECT"
-api webhooks/create -d "name=jenkins" -d "url=$JENKINS_WEBHOOK" -d "project=$PROJECT" >/dev/null 2>&1 \
-  || echo "webhook déjà présent"
 echo "SonarQube prêt : gate $GATE associée à $PROJECT"
