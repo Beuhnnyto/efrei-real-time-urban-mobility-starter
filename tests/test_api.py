@@ -94,7 +94,7 @@ def test_vehicle_detail_and_404(client):
 def test_overview_and_stats(client):
     overview = client.get("/api/overview", params={"zones_limit": 1}).json()
     assert set(overview) == {"kpis", "battery_distribution", "range_distribution",
-                             "status_breakdown", "recharge_zones"}
+                             "status_breakdown", "recharge_zones", "route", "activity", "parking"}
     assert len(overview["recharge_zones"]) == 1
     assert len(client.get("/api/stats/battery").json()) == 10
     assert client.get("/api/stats/range").json()[-1]["label"] == "80+ km"
@@ -164,3 +164,50 @@ def test_metrics_survive_storage_outages():
 def test_openapi_documents_endpoints(client):
     paths = client.get("/api/openapi.json").json()["paths"]
     assert "/api/overview" in paths and "/api/vehicles/{vehicle_id}/history" in paths
+
+
+GEOJSON = {"type": "FeatureCollection", "features": [], "bounds": [[48.81, 2.22], [48.92, 2.47]]}
+
+
+def test_overview_carries_route_activity_and_parking():
+    run = dict(RUN, kpis={"critical": 1, "activity": {"departed": 3, "arrived": 4},
+                          "parking": {"free": 10, "spots": 4}})
+    store = FakeStore(vehicles=fleet(), run=run, parking={"1:1": {"spots": 2, "capacity": 6, "free": 4}})
+    body = TestClient(create_app(store, FakeHistory())).get("/api/overview").json()
+    assert body["activity"] == {"departed": 3, "arrived": 4}
+    assert body["parking"]["free"] == 10
+    assert body["recharge_zones"][0]["parking"] == {"spots": 2, "capacity": 6, "free": 4}
+    assert body["route"]["stops"][0]["order"] == 1
+    assert body["route"]["stops"][0]["name"]
+
+
+def test_route_endpoint_and_parking_tolerates_missing_spots():
+    class NoParking(FakeStore):
+        def parking_by_zone(self):
+            raise ConnectionError("table absente")
+
+    client = TestClient(create_app(NoParking(vehicles=fleet(), run=RUN), FakeHistory()))
+    body = client.get("/api/route", params={"limit": 3}).json()
+    assert len(body["stops"]) == 2 and body["stops"][0]["parking"] is None
+
+
+def test_geofencing_system_and_parking_endpoints():
+    store = FakeStore(references={"geofencing": GEOJSON, "pricing": [{"price": 1}]})
+    client = TestClient(create_app(store, FakeHistory()))
+    assert client.get("/api/geofencing").json()["bounds"] == GEOJSON["bounds"]
+    assert client.get("/api/system").json()["pricing"] == [{"price": 1}]
+    body = client.get("/api/parking", params={"south": 48.85, "west": 2.3, "north": 48.87,
+                                              "east": 2.4}).json()
+    assert body["count"] == 1
+    bad = client.get("/api/parking", params={"south": 48.9, "west": 2.3, "north": 48.8, "east": 2.4})
+    assert bad.status_code == 400
+    empty = TestClient(create_app(FakeStore(), FakeHistory()))
+    assert empty.get("/api/geofencing").status_code == 404
+    assert empty.get("/api/system").json()["pricing"] == []
+
+
+@pytest.mark.parametrize("path", ["/api/geofencing", "/api/system",
+                                  "/api/parking?south=48.8&west=2.3&north=48.9&east=2.4"])
+def test_reference_endpoints_503(path):
+    client = TestClient(create_app(FakeStore(fail=True), FakeHistory()))
+    assert client.get(path).status_code == 503

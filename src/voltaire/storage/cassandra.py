@@ -27,7 +27,12 @@ FLEET_FIELDS = (
     "total", "available", "critical", "disabled", "reserved", "stale",
     "avg_battery_pct", "avg_range_km",
     "temperature_c", "precipitation_mm", "wind_kmh", "humidity_pct",
+    "departed", "arrived", "parking_free",
 )
+
+# Colonnes ajoutées après la première version : ALTER idempotent (Cassandra n'a pas
+# d'ADD IF NOT EXISTS ; l'erreur « already exists » est ignorée)
+FLEET_ADDED_COLUMNS = (("departed", "int"), ("arrived", "int"), ("parking_free", "int"))
 
 
 def keyspace_cql(keyspace: str, datacenter: str, rf: int) -> str:
@@ -131,6 +136,12 @@ class CassandraHistory:
         self.session.set_keyspace(s.cassandra_keyspace)
         for cql in TABLES_CQL:
             self.session.execute(cql)
+        for column, cql_type in FLEET_ADDED_COLUMNS:
+            try:
+                self.session.execute(f"ALTER TABLE fleet_snapshots_by_day ADD {column} {cql_type}")
+            except Exception as exc:  # noqa: BLE001 - colonne déjà présente
+                if "exist" not in str(exc).lower() and "conflict" not in str(exc).lower():
+                    raise
 
     def write_fleet_snapshot(self, captured_at: datetime, run_id: int, values: dict) -> None:
         columns = ", ".join(FLEET_FIELDS)

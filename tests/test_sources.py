@@ -131,3 +131,41 @@ def test_weather_missing_numeric_value():
 def test_weather_errors(response):
     with pytest.raises(WeatherAPIError):
         weather_client(response).current()
+
+
+def test_fetch_snapshot_reads_optional_feeds():
+    base = "https://gbfs.example/"
+    session = FakeSession({
+        DISCOVERY: FakeResponse(discovery(["free_bike_status", "station_information", "station_status",
+                                           "geofencing_zones", "system_pricing_plans"])),
+        base + "free_bike_status.json": FakeResponse({"data": {"bikes": []}}),
+        base + "station_information.json": FakeResponse({"data": {"stations": [
+            {"station_id": "s1", "lat": 48.86, "lon": 2.35, "vehicle_capacity": {"dott_bicycle": 3}},
+            {"station_id": "s2", "lat": 48.87, "lon": 2.36, "vehicle_capacity": "?"},
+            {"lat": 48.8}, "junk"]}}),
+        base + "station_status.json": FakeResponse({"data": {"stations": [
+            {"station_id": "s1", "is_returning": False, "is_renting": True}]}}),
+        base + "geofencing_zones.json": FakeResponse(
+            {"data": {"geofencing_zones": {"type": "FeatureCollection", "features": []}}}),
+        base + "system_pricing_plans.json": FakeResponse({"data": {"plans": [{"price": 1}]}}),
+    })
+    snapshot = GbfsClient(DISCOVERY, session=session).fetch_snapshot()
+    assert snapshot.stations == [
+        {"spot_id": "s1", "lat": 48.86, "lon": 2.35, "capacity": 3, "is_returning": False,
+         "is_renting": True},
+        {"spot_id": "s2", "lat": 48.87, "lon": 2.36, "capacity": 0, "is_returning": True,
+         "is_renting": True},
+    ]
+    assert snapshot.geofencing == {"type": "FeatureCollection", "features": []}
+    assert snapshot.pricing == [{"price": 1}]
+
+
+def test_optional_feed_errors_are_tolerated():
+    base = "https://gbfs.example/"
+    session = FakeSession({
+        DISCOVERY: FakeResponse(discovery(["free_bike_status", "geofencing_zones"])),
+        base + "free_bike_status.json": FakeResponse({"data": {"bikes": []}}),
+        base + "geofencing_zones.json": FakeResponse({"data": {"geofencing_zones": []}}),
+    })
+    snapshot = GbfsClient(DISCOVERY, session=session).fetch_snapshot()
+    assert snapshot.geofencing is None and snapshot.stations == [] and snapshot.pricing == []

@@ -6,6 +6,13 @@ Stratégie d'alimentation :
 2. Cassandra ensuite : un agrégat flotte + un point d'historique par véhicule.
    Un échec Cassandra rend la collecte ``partial`` sans perdre l'état courant.
 Une météo indisponible rend aussi la collecte ``partial`` (enrichissement optionnel).
+
+Indicateurs dérivés à chaque collecte (le flux public ne publie que les vélos louables) :
+- **départs / arrivées** : identifiants disparus / apparus depuis la collecte
+  précédente (< 15 min). Les identifiants GBFS changeant après chaque trajet, un
+  départ est une location ou un ramassage estimé, une arrivée un retour ou un dépôt ;
+- **places de stationnement** : rattachement de chaque vélo à la place virtuelle
+  la plus proche (< 25 m) et calcul des places libres.
 Un flux Dott indisponible ou sans aucun véhicule valide rend la collecte
 ``failed`` et **ne touche pas** à l'état courant (pas d'écran vide).
 """
@@ -15,11 +22,12 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from voltaire.analytics import compute_kpis
 from voltaire.config import Settings
+from voltaire.etl import geofencing, places
 from voltaire.etl.transform import clean_vehicles
 from voltaire.sources.gbfs import GbfsClient, GBFSError
 from voltaire.sources.weather import WeatherAPIError, WeatherClient
@@ -27,6 +35,7 @@ from voltaire.sources.weather import WeatherAPIError, WeatherClient
 log = logging.getLogger("voltaire.pipeline")
 
 MIN_INTERVAL_S = 60
+ACTIVITY_MAX_GAP = timedelta(minutes=15)
 
 
 class Pipeline:
@@ -83,13 +92,32 @@ class Pipeline:
             return {"run_id": run_id, "status": "failed", "error": error, "ttl": snapshot.ttl}
 
         vehicles = df.to_dict("records")
+        spots = places.valid_spots(snapshot.stations, self.settings.zone_cell_deg)
+        assignment = places.assign_vehicles(vehicles, spots) if spots else {}
+        for vehicle in vehicles:
+            vehicle["spot_id"] = assignment.get(vehicle["vehicle_id"])
+        spot_rows = places.occupancy(spots, assignment)
+
         kpis = compute_kpis(vehicles)
+        kpis["activity"] = self._activity(vehicles, captured_at)
+        kpis["parking"] = places.summarize(spot_rows, assignment) if spots else None
+        if not spots:
+            warnings.append("places de stationnement indisponibles")
 
         self.postgres.upsert_vehicle_types(snapshot.vehicle_types)
         self.postgres.replace_current_vehicles(run_id, vehicles)
+        if spot_rows:
+            self.postgres.replace_parking_spots(run_id, spot_rows)
+        if snapshot.geofencing:
+            self.postgres.save_reference("geofencing", geofencing.simplify(snapshot.geofencing))
+        if snapshot.pricing:
+            self.postgres.save_reference("pricing", snapshot.pricing)
 
         try:
-            fleet = {**kpis, **{k: v for k, v in (weather or {}).items() if k != "observed_at"}}
+            activity, parking = kpis["activity"] or {}, kpis["parking"] or {}
+            fleet = {**kpis, **{k: v for k, v in (weather or {}).items() if k != "observed_at"},
+                     "departed": activity.get("departed"), "arrived": activity.get("arrived"),
+                     "parking_free": parking.get("free")}
             self.cassandra.write_fleet_snapshot(captured_at, run_id, fleet)
             written = self.cassandra.write_vehicle_snapshots(captured_at, vehicles)
             if written < len(vehicles):
@@ -108,6 +136,23 @@ class Pipeline:
                  report.valid_count, report.raw_count)
         return {"run_id": run_id, "status": status, "kpis": kpis, "quality": quality,
                 "warnings": warnings, "ttl": snapshot.ttl}
+
+    def _activity(self, vehicles: list[dict[str, Any]], captured_at: datetime) -> dict | None:
+        """Départs / arrivées depuis la collecte précédente, si elle est assez récente."""
+        previous_run = self.postgres.latest_run()
+        finished = (previous_run or {}).get("finished_at")
+        if not finished or captured_at - finished > ACTIVITY_MAX_GAP:
+            return None
+        previous = self.postgres.current_vehicle_ids()
+        if not previous:
+            return None
+        current = {v["vehicle_id"] for v in vehicles}
+        return {
+            "departed": len(previous - current),
+            "arrived": len(current - previous),
+            "stayed": len(previous & current),
+            "interval_min": round((captured_at - finished).total_seconds() / 60, 1),
+        }
 
     def loop(self, iterations: int | None = None,
              sleep: Callable[[float], None] = time.sleep) -> None:

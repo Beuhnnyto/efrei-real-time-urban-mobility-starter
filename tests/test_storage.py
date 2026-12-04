@@ -224,7 +224,8 @@ def test_cassandra_init_schema():
     history_with(session, cassandra_keyspace="ks", cassandra_datacenter="dc9").init_schema()
     assert "'dc9': 3" in session.executed[0][0]
     assert session.keyspace == "ks"
-    assert len(session.executed) == 4
+    assert len(session.executed) == 7  # keyspace + 3 tables + 3 ALTER (colonnes ajoutées)
+    assert session.executed[-1][0].startswith("ALTER TABLE fleet_snapshots_by_day ADD parking_free")
 
 
 def test_write_fleet_snapshot_uses_local_quorum():
@@ -299,3 +300,43 @@ def test_from_settings_builds_without_connecting():
     with pytest.raises(Exception):  # noqa: B017 - aucun cluster joignable
         CassandraHistory.from_settings(
             Settings(cassandra_hosts=["127.0.0.1"], cassandra_port=1)).session
+
+
+def test_parking_and_reference_methods():
+    conn = FakeConnection(results=[[("a",), ("b",)], [("1:1", 2, 6, 4), ("2:2", 1, None, None)],
+                                   [{"spot_id": "s"}], [({"x": 1},)], []])
+    store = store_with(conn)
+    assert store.current_vehicle_ids() == {"a", "b"}
+    assert store.parking_by_zone() == {"1:1": {"spots": 2, "capacity": 6, "free": 4},
+                                       "2:2": {"spots": 1, "capacity": 0, "free": 0}}
+    assert store.parking_spots_in_bbox(48.8, 2.3, 48.9, 2.4, 10) == [{"spot_id": "s"}]
+    assert conn.log[-1][1] == (48.8, 48.9, 2.3, 2.4, 10)
+    store.save_reference("geofencing", {"x": 1})
+    assert "ON CONFLICT (key)" in conn.log[-1][0]
+    assert store.reference("geofencing") == {"x": 1}
+    assert store.reference("absent") is None
+
+
+def test_replace_parking_spots_uses_copy():
+    conn = FakeConnection()
+    spot = {"spot_id": "s1", "lat": 48.86, "lon": 2.35, "capacity": 3, "occupied": 1, "parked": 1,
+            "zone_id": "1:1"}
+    assert store_with(conn).replace_parking_spots(4, [spot]) == 1
+    assert conn.log[0][0] == "DELETE FROM parking_spots"
+    assert conn.copied[0][-1] == 4
+
+
+def test_cassandra_alter_ignores_existing_columns_but_raises_others():
+    class AlterSession(FakeCassSession):
+        def __init__(self, message):
+            super().__init__()
+            self.message = message
+
+        def execute(self, stmt, params=None, **kwargs):
+            if isinstance(stmt, str) and stmt.startswith("ALTER"):
+                raise RuntimeError(self.message)
+            return super().execute(stmt, params)
+
+    history_with(AlterSession("Invalid column name departed because it conflicts")).init_schema()
+    with pytest.raises(RuntimeError):
+        history_with(AlterSession("boom")).init_schema()

@@ -39,13 +39,17 @@ def vehicle(vehicle_id="v1", battery=50.0, range_km=40.0, available=True, disabl
 
 
 class FakeStore:
-    def __init__(self, vehicles=None, run=None, up=True, fail=False):
+    def __init__(self, vehicles=None, run=None, up=True, fail=False, previous_ids=None,
+                 references=None, parking=None):
         self.vehicles = vehicles if vehicles is not None else []
         self.run = run
         self.up = up
         self.fail = fail
         self.last_filters = None
         self.calls = []
+        self.previous_ids = previous_ids or set()
+        self.references = references if references is not None else {}
+        self.parking = parking if parking is not None else {}
 
     def _check(self):
         if self.fail:
@@ -89,6 +93,30 @@ class FakeStore:
     def replace_current_vehicles(self, run_id, vehicles):
         self.calls.append(("replace_current_vehicles", run_id, list(vehicles)))
         return len(vehicles)
+
+    def current_vehicle_ids(self):
+        return set(self.previous_ids)
+
+    def replace_parking_spots(self, run_id, spots):
+        self.calls.append(("replace_parking_spots", run_id, list(spots)))
+        return len(spots)
+
+    def save_reference(self, key, payload):
+        self.calls.append(("save_reference", key))
+        self.references[key] = payload
+
+    def reference(self, key):
+        self._check()
+        return self.references.get(key)
+
+    def parking_by_zone(self):
+        self._check()
+        return self.parking
+
+    def parking_spots_in_bbox(self, south, west, north, east, limit=3000):
+        self._check()
+        return [{"spot_id": "s1", "lat": 48.86, "lon": 2.35, "capacity": 3, "occupied": 1,
+                 "parked": 1, "zone_id": "22:40"}][:limit]
 
 
 class FakeHistory:
@@ -137,3 +165,8 @@ def fake_store():
 @pytest.fixture
 def fake_history():
     return FakeHistory()
+
+
+def station(spot_id="s1", lat=48.86, lon=2.35, capacity=3):
+    return {"spot_id": spot_id, "lat": lat, "lon": lon, "capacity": capacity,
+            "is_returning": True, "is_renting": True}

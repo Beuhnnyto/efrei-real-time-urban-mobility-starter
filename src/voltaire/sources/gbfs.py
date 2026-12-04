@@ -1,10 +1,20 @@
 """Lecture du flux GBFS 2.3 publié par Dott pour Paris.
 
 Le flux de découverte (gbfs.json) est multilingue : les flux sont rangés sous
-``data.<langue>.feeds``. On lit ``free_bike_status`` (véhicules géolocalisés)
-et ``vehicle_types`` (facteur de forme, autonomie maximale) pour enrichir les
-véhicules. Le champ ``ttl`` du flux indique la fréquence de rafraîchissement
-conseillée par l'opérateur ; le collecteur s'y conforme.
+``data.<langue>.feeds``. Flux lus :
+
+- ``free_bike_status`` (obligatoire) : véhicules géolocalisés LOUABLES. Dott n'y
+  publie jamais de véhicule désactivé ou réservé, et l'identifiant change après
+  chaque trajet (confidentialité GBFS 2.x) ;
+- ``vehicle_types`` : facteur de forme, autonomie maximale ;
+- ``station_information`` + ``station_status`` : ~13 000 places de stationnement
+  virtuelles avec leur capacité (Paris impose de garer les vélos sur ces places) ;
+- ``geofencing_zones`` : zone de service, zones interdites, zones à vitesse limitée ;
+- ``system_pricing_plans`` : tarif.
+
+Les flux annexes sont facultatifs : leur absence n'empêche pas la collecte.
+Le champ ``ttl`` indique la fréquence de rafraîchissement conseillée ; le
+collecteur s'y conforme.
 """
 from __future__ import annotations
 
@@ -26,6 +36,9 @@ class GbfsSnapshot:
     vehicle_types: dict[str, dict[str, Any]] = field(default_factory=dict)
     last_updated: int | None = None
     ttl: int = 300
+    stations: list[dict[str, Any]] = field(default_factory=list)
+    geofencing: dict[str, Any] | None = None
+    pricing: list[dict[str, Any]] = field(default_factory=list)
 
 
 class GbfsClient:
@@ -83,15 +96,9 @@ class GbfsClient:
             raise GBFSError("Champ data.bikes absent ou invalide")
 
         vehicle_types: dict[str, dict[str, Any]] = {}
-        if "vehicle_types" in feeds:
-            try:
-                types_payload = self._get_json(feeds["vehicle_types"])
-                for vtype in (types_payload.get("data") or {}).get("vehicle_types") or []:
-                    if isinstance(vtype, dict) and vtype.get("vehicle_type_id"):
-                        vehicle_types[str(vtype["vehicle_type_id"])] = vtype
-            except GBFSError:
-                # L'enrichissement est optionnel : on continue sans les types
-                vehicle_types = {}
+        for vtype in self._optional_list(feeds, "vehicle_types", "vehicle_types"):
+            if isinstance(vtype, dict) and vtype.get("vehicle_type_id"):
+                vehicle_types[str(vtype["vehicle_type_id"])] = vtype
 
         ttl = status.get("ttl")
         return GbfsSnapshot(
@@ -99,4 +106,50 @@ class GbfsClient:
             vehicle_types=vehicle_types,
             last_updated=status.get("last_updated"),
             ttl=ttl if isinstance(ttl, int) and ttl > 0 else 300,
+            stations=self._stations(feeds),
+            geofencing=self._geofencing(feeds),
+            pricing=self._optional_list(feeds, "system_pricing_plans", "plans"),
         )
+
+    def _optional(self, feeds: dict[str, str], name: str) -> dict[str, Any] | None:
+        """Flux annexe : None s'il est absent ou en erreur (enrichissement facultatif)."""
+        if name not in feeds:
+            return None
+        try:
+            return self._get_json(feeds[name])
+        except GBFSError:
+            return None
+
+    def _optional_list(self, feeds: dict[str, str], name: str, key: str) -> list[Any]:
+        payload = self._optional(feeds, name)
+        items = ((payload or {}).get("data") or {}).get(key)
+        return items if isinstance(items, list) else []
+
+    def _stations(self, feeds: dict[str, str]) -> list[dict[str, Any]]:
+        """Fusionne information (position, capacité) et statut (location/retour autorisés)."""
+        status = {s.get("station_id"): s
+                  for s in self._optional_list(feeds, "station_status", "stations")
+                  if isinstance(s, dict)}
+        merged = []
+        for info in self._optional_list(feeds, "station_information", "stations"):
+            if not isinstance(info, dict) or not info.get("station_id"):
+                continue
+            state = status.get(info["station_id"], {})
+            capacity = info.get("vehicle_capacity") or {}
+            merged.append({
+                "spot_id": str(info["station_id"]),
+                "lat": info.get("lat"),
+                "lon": info.get("lon"),
+                "capacity": sum(v for v in capacity.values() if isinstance(v, int))
+                if isinstance(capacity, dict) else 0,
+                "is_returning": bool(state.get("is_returning", True)),
+                "is_renting": bool(state.get("is_renting", True)),
+            })
+        return merged
+
+    def _geofencing(self, feeds: dict[str, str]) -> dict[str, Any] | None:
+        payload = self._optional(feeds, "geofencing_zones")
+        zones = ((payload or {}).get("data") or {}).get("geofencing_zones")
+        if isinstance(zones, dict) and isinstance(zones.get("features"), list):
+            return zones
+        return None

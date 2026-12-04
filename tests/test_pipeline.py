@@ -1,4 +1,6 @@
-from tests.conftest import NOW, VEHICLE_TYPES, FakeHistory, FakeStore, bike
+from datetime import timedelta
+
+from tests.conftest import NOW, VEHICLE_TYPES, FakeHistory, FakeStore, bike, station
 from voltaire.config import Settings
 from voltaire.pipeline import Pipeline
 from voltaire.sources.gbfs import GBFSError, GbfsSnapshot
@@ -26,9 +28,18 @@ class StubWeather:
         return Weather("2026-12-04T10:00", 5.0, 90.0, 0.4, 12.0)
 
 
-def snapshot(bikes=None):
+GEOFENCE = {"type": "FeatureCollection", "features": [
+    {"type": "Feature", "properties": {"rules": [{"ride_allowed": False, "ride_through_allowed": True,
+                                                   "station_parking": True}]},
+     "geometry": {"type": "MultiPolygon", "coordinates": [[[[2.2, 48.8], [2.5, 48.8], [2.5, 48.95],
+                                                             [2.2, 48.95], [2.2, 48.8]]]]}}]}
+
+
+def snapshot(bikes=None, stations=None):
     return GbfsSnapshot(bikes if bikes is not None else [bike("a", fuel=0.1), bike("b")],
-                        VEHICLE_TYPES, last_updated=1796373738, ttl=120)
+                        VEHICLE_TYPES, last_updated=1796373738, ttl=120,
+                        stations=stations if stations is not None else [station("s1")],
+                        geofencing=GEOFENCE, pricing=[{"plan_id": "p", "price": 1}])
 
 
 def make(gbfs=None, weather=None, store=None, history=None):
@@ -57,6 +68,42 @@ def test_successful_run_loads_both_stores():
     kwargs = finish_kwargs(store)
     assert kwargs["status"] == "success" and kwargs["error"] is None
     assert kwargs["source_last_updated"].year == 2026
+
+
+def test_parking_references_and_spot_assignment():
+    pipeline, store, history = make()
+    result = pipeline.run_once()
+    assert result["kpis"]["parking"]["spots"] == 1
+    assert result["kpis"]["parking"]["free"] == 1  # 2 vélos sur une place de capacité 3
+    vehicles = next(c for c in store.calls if c[0] == "replace_current_vehicles")[2]
+    assert {v["spot_id"] for v in vehicles} == {"s1"}
+    assert {c[1] for c in store.calls if c[0] == "save_reference"} == {"geofencing", "pricing"}
+    assert store.references["geofencing"]["bounds"] == [[48.8, 2.2], [48.95, 2.5]]
+    assert history.writes[0][2]["parking_free"] == 1
+
+
+def test_activity_counts_departures_and_arrivals():
+    store = FakeStore(previous_ids={"a", "gone1", "gone2"},
+                      run={"finished_at": NOW - timedelta(minutes=5)})
+    pipeline, _, history = make(store=store)
+    activity = pipeline.run_once()["kpis"]["activity"]
+    assert activity == {"departed": 2, "arrived": 1, "stayed": 1, "interval_min": 5.0}
+    assert history.writes[0][2]["departed"] == 2
+
+
+def test_activity_ignored_after_a_long_gap_or_without_history():
+    old = FakeStore(previous_ids={"a"}, run={"finished_at": NOW - timedelta(hours=2)})
+    assert make(store=old)[0].run_once()["kpis"]["activity"] is None
+    empty = FakeStore(run={"finished_at": NOW - timedelta(minutes=5)})
+    assert make(store=empty)[0].run_once()["kpis"]["activity"] is None
+
+
+def test_missing_stations_make_partial_run():
+    pipeline, store, _ = make(gbfs=StubGbfs(snapshot(stations=[])))
+    result = pipeline.run_once()
+    assert result["status"] == "partial"
+    assert result["kpis"]["parking"] is None
+    assert not any(c[0] == "replace_parking_spots" for c in store.calls)
 
 
 def test_gbfs_failure_keeps_current_state():

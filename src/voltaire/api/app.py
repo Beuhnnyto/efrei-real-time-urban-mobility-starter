@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from voltaire import __version__, analytics
 from voltaire.api.metrics import DataCollector, HttpMetrics, MetricsMiddleware
 from voltaire.config import Settings
+from voltaire.etl.route import plan_route
 from voltaire.storage import Availability, VehicleFilters
 
 log = logging.getLogger("voltaire.api")
@@ -130,18 +131,33 @@ def create_app(store: Any, history: Any, settings: Settings | None = None) -> Fa
     def kpis(filters: Filters) -> dict[str, Any]:
         return analytics.compute_kpis(vehicles_or_503(filters))
 
+    def zones_with_parking(vehicles: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+        zones = analytics.recharge_zones(vehicles, settings.zone_cell_deg, limit)
+        try:
+            parking = store.parking_by_zone()
+        except Exception:  # noqa: BLE001 - enrichissement facultatif
+            parking = {}
+        for zone in zones:
+            zone["parking"] = parking.get(zone["zone_id"])
+        return zones
+
     @app.get("/api/overview", tags=["flotte"],
-             summary="KPI + distributions + statuts + zones en un seul appel")
+             summary="KPI, distributions, activité, stationnement et tournée en un appel")
     def overview(filters: Filters,
                  zones_limit: Annotated[int, Query(ge=1, le=50)] = 10) -> dict[str, Any]:
         vehicles = vehicles_or_503(filters)
+        zones = zones_with_parking(vehicles, zones_limit)
+        latest = (store.latest_run() or {}).get("kpis") or {}
         return {
             "kpis": analytics.compute_kpis(vehicles),
             "battery_distribution": analytics.battery_distribution(vehicles),
             "range_distribution": analytics.range_distribution(vehicles),
             "status_breakdown": analytics.status_breakdown(vehicles),
-            "recharge_zones": analytics.recharge_zones(vehicles, settings.zone_cell_deg,
-                                                       zones_limit),
+            "recharge_zones": zones,
+            "route": plan_route(zones),
+            # Indicateurs de flotte (non filtrables) issus de la dernière collecte
+            "activity": latest.get("activity"),
+            "parking": latest.get("parking"),
         }
 
     @app.get("/api/vehicles", tags=["flotte"], summary="Véhicules filtrés (batterie croissante)")
@@ -177,6 +193,48 @@ def create_app(store: Any, history: Any, settings: Settings | None = None) -> Fa
     def zones(filters: Filters,
               limit: Annotated[int, Query(ge=1, le=50)] = 10) -> list[dict[str, Any]]:
         return analytics.recharge_zones(vehicles_or_503(filters), settings.zone_cell_deg, limit)
+
+    @app.get("/api/route", tags=["statistiques"],
+             summary="Tournée de recharge ordonnée (plus proche voisin + 2-opt)")
+    def route(filters: Filters,
+              limit: Annotated[int, Query(ge=2, le=20)] = 10) -> dict[str, Any]:
+        return plan_route(zones_with_parking(vehicles_or_503(filters), limit))
+
+    @app.get("/api/geofencing", tags=["référentiel"],
+             summary="Zones réglementées simplifiées (service, interdites, vitesse limitée)")
+    def geofencing_zones() -> dict[str, Any]:
+        try:
+            payload = store.reference("geofencing")
+        except Exception as exc:
+            raise StorageUnavailable("postgres") from exc
+        if payload is None:
+            raise HTTPException(status_code=404, detail="Zones réglementées pas encore collectées")
+        return payload
+
+    @app.get("/api/parking", tags=["référentiel"],
+             summary="Places de stationnement virtuelles dans une emprise (lat/lon)")
+    def parking(
+        south: Annotated[float, Query(ge=48.7, le=49.0)],
+        west: Annotated[float, Query(ge=2.1, le=2.6)],
+        north: Annotated[float, Query(ge=48.7, le=49.0)],
+        east: Annotated[float, Query(ge=2.1, le=2.6)],
+        limit: Annotated[int, Query(ge=1, le=5000)] = 3000,
+    ) -> dict[str, Any]:
+        if south >= north or west >= east:
+            raise HTTPException(status_code=400, detail="Emprise invalide (sud < nord, ouest < est)")
+        try:
+            spots = store.parking_spots_in_bbox(south, west, north, east, limit)
+        except Exception as exc:
+            raise StorageUnavailable("postgres") from exc
+        return {"count": len(spots), "items": spots}
+
+    @app.get("/api/system", tags=["référentiel"], summary="Tarif publié par l'opérateur")
+    def system() -> dict[str, Any]:
+        try:
+            pricing = store.reference("pricing")
+        except Exception as exc:
+            raise StorageUnavailable("postgres") from exc
+        return {"operator": "Dott", "city": "Paris", "pricing": pricing or []}
 
     @app.get("/api/vehicle-types", tags=["référentiel"])
     def vehicle_types() -> list[dict[str, Any]]:

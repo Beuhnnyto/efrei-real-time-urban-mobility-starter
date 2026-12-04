@@ -60,13 +60,36 @@ CREATE TABLE IF NOT EXISTS vehicles_current (
     run_id        BIGINT NOT NULL REFERENCES ingestion_runs (id)
 );
 CREATE INDEX IF NOT EXISTS vehicles_current_battery_idx ON vehicles_current (battery_pct);
+ALTER TABLE vehicles_current ADD COLUMN IF NOT EXISTS spot_id TEXT;
+
+-- Places de stationnement virtuelles et leur occupation estimée au dernier passage
+CREATE TABLE IF NOT EXISTS parking_spots (
+    spot_id  TEXT PRIMARY KEY,
+    lat      DOUBLE PRECISION NOT NULL,
+    lon      DOUBLE PRECISION NOT NULL,
+    capacity INTEGER NOT NULL,
+    occupied INTEGER NOT NULL,
+    parked   INTEGER NOT NULL,
+    zone_id  TEXT NOT NULL,
+    run_id   BIGINT NOT NULL REFERENCES ingestion_runs (id)
+);
+CREATE INDEX IF NOT EXISTS parking_spots_zone_idx ON parking_spots (zone_id);
+
+-- Référentiels publiés par le flux (zones réglementées, tarif), un document par clé
+CREATE TABLE IF NOT EXISTS reference_data (
+    key        TEXT PRIMARY KEY,
+    payload    JSONB NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 """
 
 VEHICLE_COLUMNS = (
     "vehicle_id", "vehicle_type", "form_factor", "lat", "lon", "battery_pct", "range_km",
     "is_disabled", "is_reserved", "is_available", "is_stale", "status", "battery_level",
-    "zone_id", "last_reported",
+    "zone_id", "last_reported", "spot_id",
 )
+
+SPOT_COLUMNS = ("spot_id", "lat", "lon", "capacity", "occupied", "parked", "zone_id")
 
 RUN_COLUMNS = (
     "id, started_at, finished_at, status, source_last_updated, feed_ttl, raw_count, "
@@ -197,9 +220,59 @@ class PostgresStore:
             columns = ", ".join((*VEHICLE_COLUMNS, "run_id"))
             with cur.copy(f"COPY vehicles_current ({columns}) FROM STDIN") as copy:
                 for vehicle in vehicles:
-                    copy.write_row([vehicle[c] for c in VEHICLE_COLUMNS] + [run_id])
+                    copy.write_row([vehicle.get(c) for c in VEHICLE_COLUMNS] + [run_id])
                     count += 1
         return count
+
+    def current_vehicle_ids(self) -> set[str]:
+        """Identifiants de l'état courant AVANT remplacement (départs / arrivées)."""
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("SELECT vehicle_id FROM vehicles_current")
+            return {row[0] for row in cur.fetchall()}
+
+    def replace_parking_spots(self, run_id: int, spots: Iterable[dict[str, Any]]) -> int:
+        count = 0
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM parking_spots")
+            columns = ", ".join((*SPOT_COLUMNS, "run_id"))
+            with cur.copy(f"COPY parking_spots ({columns}) FROM STDIN") as copy:
+                for spot in spots:
+                    copy.write_row([spot[c] for c in SPOT_COLUMNS] + [run_id])
+                    count += 1
+        return count
+
+    def parking_by_zone(self) -> dict[str, dict[str, int]]:
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT zone_id, count(*), sum(capacity), sum(capacity - occupied) "
+                "FROM parking_spots GROUP BY zone_id"
+            )
+            return {zone: {"spots": n, "capacity": int(cap or 0), "free": int(free or 0)}
+                    for zone, n, cap, free in cur.fetchall()}
+
+    def parking_spots_in_bbox(self, south: float, west: float, north: float, east: float,
+                              limit: int = 3000) -> list[dict[str, Any]]:
+        with self._connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT {', '.join(SPOT_COLUMNS)} FROM parking_spots "  # noqa: S608
+                "WHERE lat BETWEEN %s AND %s AND lon BETWEEN %s AND %s LIMIT %s",
+                (south, north, west, east, limit),
+            )
+            return cur.fetchall()
+
+    def save_reference(self, key: str, payload: Any) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO reference_data (key, payload) VALUES (%s, %s) "
+                "ON CONFLICT (key) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()",
+                (key, Jsonb(payload)),
+            )
+
+    def reference(self, key: str) -> Any:
+        with self._connect() as conn:
+            row = conn.execute("SELECT payload FROM reference_data WHERE key = %s",
+                               (key,)).fetchone()
+        return row[0] if row else None
 
     def fetch_vehicles(self, filters: VehicleFilters) -> list[dict[str, Any]]:
         sql, params = build_vehicle_query(filters)
