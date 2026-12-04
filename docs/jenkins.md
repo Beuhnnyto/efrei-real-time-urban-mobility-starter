@@ -66,7 +66,7 @@ flowchart LR
 | Smoke test | les images démarrent (`voltaire --help`, `nginx -v`) |
 | Publication | branches `dev`/`main` uniquement : push de `:$IMAGE_TAG` puis `:latest` |
 | Déploiement | tunnel SSH vers `127.0.0.1:6443` du VPS, `scripts/create-secrets.sh` (depuis les credentials), `scripts/deploy.sh` (images figées sur `$IMAGE_TAG`, attente des rollouts) |
-| Vérification | `scripts/verify.sh` : pods, services, endpoints, PVC, `nodetool status`, puis `GET http://$VPS_HOST/api/health` doit renvoyer `"build":"$IMAGE_TAG"` ; sinon `scripts/rollback.sh` puis échec du build |
+| Vérification | `scripts/verify.sh` : pods, services, endpoints, PVC, `nodetool status`, puis, via `kubectl port-forward` dans le tunnel, `GET /api/health` doit renvoyer `"build":"$IMAGE_TAG"` ; sinon `scripts/rollback.sh` puis échec du build |
 
 Branches autres que `dev`/`main` : toutes les étapes jusqu'au smoke test (CI pure, rien n'est
 publié ni déployé).

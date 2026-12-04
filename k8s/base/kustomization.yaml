@@ -13,7 +13,6 @@ resources:
   - api.yaml
   - collector.yaml
   - dashboard.yaml
-  - ingress.yaml
   - networkpolicies.yaml
 # Les noms d'images sont réécrits par l'overlay / le Jenkinsfile (registre + tag du commit)
 images:

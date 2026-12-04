@@ -53,6 +53,6 @@ Provisionné automatiquement (datasource + dashboard en ConfigMap,
 
 ## Accès
 
-- Grafana : `http://<IP>/grafana/` (utilisateur `admin`, mot de passe du secret `grafana-admin`) ;
+- Grafana : `VPS=deploy@<IP> scripts/tunnel.sh` puis http://localhost:3000 (utilisateur `admin`, mot de passe du secret `grafana-admin`) ;
 - Prometheus : `kubectl -n voltaire-monitoring port-forward svc/prometheus 9090` puis
   `http://localhost:9090` (non exposé publiquement).

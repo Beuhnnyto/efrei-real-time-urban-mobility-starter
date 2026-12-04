@@ -2,9 +2,10 @@
 # Prépare un VPS Ubuntu/Debian vierge pour Voltaire (à exécuter EN ROOT sur le VPS).
 #   curl -fsSLO https://raw.githubusercontent.com/<vous>/<fork>/dev/scripts/vps-bootstrap.sh
 #   less vps-bootstrap.sh && sudo bash vps-bootstrap.sh <utilisateur_deploiement>
-# - installe K3s (Traefik inclus, stockage local-path pour les PVC) ;
-# - n'expose que SSH (22) et HTTP/HTTPS (80/443) : l'API Kubernetes (6443) reste
-#   locale et n'est atteinte par Jenkins qu'au travers d'un tunnel SSH ;
+# - installe K3s SANS Traefik ni ServiceLB : aucun Service n'est publié sur l'IP
+#   publique (ServiceLB/NodePort contourneraient ufw via iptables) ;
+# - n'ouvre que SSH (22) : API Kubernetes, dashboard, Grafana et Prometheus ne sont
+#   joignables qu'au travers d'un tunnel SSH (scripts/tunnel.sh, Jenkins) ;
 # - copie un kubeconfig pour l'utilisateur de déploiement.
 set -euo pipefail
 DEPLOY_USER="${1:?usage: vps-bootstrap.sh <utilisateur_deploiement>}"
@@ -17,13 +18,18 @@ apt-get update -y && apt-get install -y curl ufw
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow 22/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
 ufw --force enable
 
-curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - \
-  --write-kubeconfig-mode 600 \
-  --disable metrics-server
+install -d -m 755 /etc/rancher/k3s
+cat > /etc/rancher/k3s/config.yaml <<'YAML'
+# Aucun service exposé publiquement : ni Ingress Traefik ni LoadBalancer (ServiceLB).
+write-kubeconfig-mode: "0600"
+disable:
+  - traefik
+  - servicelb
+  - metrics-server
+YAML
+curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s -
 
 until kubectl get nodes >/dev/null 2>&1; do sleep 3; done
 kubectl wait --for=condition=Ready node --all --timeout=180s

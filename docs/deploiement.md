@@ -17,8 +17,8 @@ scp scripts/vps-bootstrap.sh root@<IP>:
 ssh root@<IP> 'bash vps-bootstrap.sh deploy'
 ```
 
-Le script installe K3s `v1.36.7+k3s1` (Traefik comme Ingress, `local-path` pour les PVC), active le
-pare-feu (22/80/443 seulement — **l'API Kubernetes 6443 n'est pas exposée**), crée l'utilisateur
+Le script installe K3s `v1.36.7+k3s1` (`local-path` pour les PVC) **sans Traefik ni ServiceLB**, active
+le pare-feu (**SSH seul** : ni l'API Kubernetes, ni le dashboard, ni Grafana ne sont exposés), crée l'utilisateur
 `deploy` et son kubeconfig. Ajoutez ensuite la clé publique Jenkins dans
 `/home/deploy/.ssh/authorized_keys` et enregistrez `/home/deploy/.kube/config` comme credential
 Jenkins `vps-kubeconfig`.
@@ -40,20 +40,36 @@ Automatique au premier push sur `dev` (Jenkins). À la main, avec les mêmes scr
 ```bash
 POSTGRES_PASSWORD='…' GRAFANA_ADMIN_PASSWORD='…' scripts/create-secrets.sh
 IMAGE_REPO=docker.io/<user> TAG=1.0.0-a1b2c3d scripts/deploy.sh
-APP_URL=http://<IP> EXPECTED_BUILD=1.0.0-a1b2c3d scripts/verify.sh
+kubectl -n voltaire port-forward svc/voltaire-dashboard 8080:80 &
+APP_URL=http://127.0.0.1:8080 EXPECTED_BUILD=1.0.0-a1b2c3d scripts/verify.sh
 ```
 
 Le premier démarrage prend ~8 min : les 3 nœuds Cassandra rejoignent l'anneau l'un après l'autre,
 l'initContainer `init-db` de l'API attend Cassandra puis crée le schéma, le CronJob lance la
 première collecte au multiple de 5 minutes suivant.
 
-| URL | Contenu |
+### Accès sans port public
+
+Le VPS n'expose que SSH. Pourquoi ne pas simplement fermer 80/443 dans ufw ? Parce que sur K3s,
+ServiceLB et les NodePorts publient les Services par des règles iptables placées **avant** celles
+d'ufw : constaté au déploiement (Traefik répondait sur 80/443 malgré ufw). Ils sont donc désactivés
+et l'accès passe par un tunnel SSH :
+
+```bash
+VPS=deploy@<IP> scripts/tunnel.sh
+```
+
+| URL locale | Contenu |
 |---|---|
-| `http://<IP>/` | dashboard métier |
-| `http://<IP>/api/docs` | documentation OpenAPI de l'API |
-| `http://<IP>/api/health` | santé + tag de build déployé |
-| `http://<IP>/grafana/` | supervision technique (admin / secret `grafana-admin`) |
-| Prometheus | non exposé : `kubectl -n voltaire-monitoring port-forward svc/prometheus 9090` |
+| http://localhost:8080/ | dashboard métier |
+| http://localhost:8080/api/docs | documentation OpenAPI de l'API |
+| http://localhost:8080/api/health | santé + tag de build déployé |
+| http://localhost:3000/ | Grafana (admin / secret `grafana-admin`) |
+| http://localhost:9090/ | Prometheus |
+
+Pour la vérification par le formateur : fournir l'accès SSH en lecture (utilisateur dédié, clé
+publique du formateur) ou montrer la démonstration en vidéo ; exposer le dashboard publiquement
+reste possible plus tard (réactiver Traefik, ouvrir 80/443) mais ce n'est pas le choix retenu.
 
 ## 3. Ce qui est déployé
 
@@ -63,7 +79,7 @@ première collecte au multiple de 5 minutes suivant.
 | `postgres` | StatefulSet ×1 + Service headless | PVC 2 Gi | `pg_isready` | 256 Mi / 512 Mi |
 | `voltaire-api` | Deployment ×2 + Service | — | startup/liveness `/api/health/live`, readiness `/api/health` | 256 Mi / 512 Mi |
 | `voltaire-collector` | CronJob `*/5` | — | `activeDeadlineSeconds: 240` | 384 Mi / 768 Mi |
-| `voltaire-dashboard` | Deployment ×2 + Service + Ingress | — | `/healthz` | 32 Mi / 96 Mi |
+| `voltaire-dashboard` | Deployment ×2 + Service | — | `/healthz` | 32 Mi / 96 Mi |
 | `prometheus`, `grafana`, `kube-state-metrics` | Deployments (ns `voltaire-monitoring`) | PVC 5 Gi / 1 Gi | HTTP | voir manifests |
 
 Configuration : ConfigMap `voltaire-config` (versionnée, non sensible) et Secrets

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Vérifie l'état du déploiement et l'accessibilité publique.
-#   APP_URL=http://<IP_VPS> EXPECTED_BUILD=<tag> scripts/verify.sh
+#   APP_URL=http://127.0.0.1:8080 EXPECTED_BUILD=<tag> scripts/verify.sh
+# (APP_URL = dashboard joint par port-forward : le VPS n'expose aucun port HTTP)
 set -euo pipefail
-: "${APP_URL:?APP_URL manquant (ex. http://203.0.113.10)}"
+: "${APP_URL:?APP_URL manquant (ex. http://127.0.0.1:8080)}"
 
 echo ">> Workloads"
 kubectl -n voltaire get pods,statefulsets,deployments,cronjobs -o wide
@@ -13,7 +14,7 @@ kubectl -n voltaire-monitoring get pods,svc,pvc
 echo ">> Topologie Cassandra"
 kubectl -n voltaire exec cassandra-0 -- nodetool status
 
-echo ">> Santé publique (${APP_URL}/api/health)"
+echo ">> Santé applicative (${APP_URL}/api/health)"
 for attempt in $(seq 1 20); do
   body=$(curl -fsS --max-time 5 "${APP_URL}/api/health" || true)
   if [[ -n "$body" ]]; then

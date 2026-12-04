@@ -191,9 +191,14 @@ pipeline {
             steps {
                 script {
                     try {
+                        // Aucun port public sur le VPS : on teste l'application au travers du
+                        // tunnel SSH (port-forward du Service dashboard, qui relaie /api)
                         sh '''
                           export KUBECONFIG="$PWD/.kubeconfig"
-                          APP_URL="http://$VPS_HOST" EXPECTED_BUILD="$IMAGE_TAG" scripts/verify.sh
+                          kubectl -n voltaire port-forward svc/voltaire-dashboard 18080:80 > .port-forward.log 2>&1 &
+                          echo $! > .port-forward.pid
+                          sleep 3
+                          APP_URL="http://127.0.0.1:18080" EXPECTED_BUILD="$IMAGE_TAG" scripts/verify.sh
                         '''
                     } catch (err) {
                         echo "Vérification en échec : retour à la révision précédente"
@@ -208,6 +213,7 @@ pipeline {
     post {
         always {
             sh '''
+              [ -f .port-forward.pid ] && kill "$(cat .port-forward.pid)" 2>/dev/null || true
               [ -S .kube-tunnel ] && ssh -S .kube-tunnel -O exit "$VPS_HOST" || true
               rm -f .kubeconfig
               docker image rm "$API_IMAGE:$IMAGE_TAG" "$DASHBOARD_IMAGE:$IMAGE_TAG" 2>/dev/null || true

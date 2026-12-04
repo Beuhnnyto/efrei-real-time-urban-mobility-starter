@@ -50,7 +50,7 @@ Détails : [docs/architecture.md](docs/architecture.md).
 | Dashboard | React 19, Recharts, React Leaflet (Vite, Vitest) |
 | Qualité | pytest + coverage, Vitest, ruff, SonarQube (Quality Gate `voltaire-gate`) |
 | CI/CD | Jenkins (Jenkinsfile déclaratif), Docker, Docker Hub |
-| Déploiement | K3s sur VPS, manifests Kustomize, Traefik |
+| Déploiement | K3s sur VPS (aucun port public hors SSH), manifests Kustomize |
 | Supervision | Prometheus, kube-state-metrics, cAdvisor, Grafana |
 
 ## Démarrage rapide (local)
@@ -127,7 +127,7 @@ Cas d'usage « véhicules < 20 % » : bouton **Batterie < 20 %** du dashboard, o
 | Livrable | Où |
 |---|---|
 | Images Docker Hub | `docker.io/<DOCKERHUB_USER>/voltaire-api`, `docker.io/<DOCKERHUB_USER>/voltaire-dashboard` (tags `<version>-<commit>` + `latest`) |
-| Démo | `http://<IP_VPS>/` (dashboard), `/api/docs`, `/grafana/` |
+| Démo | VPS sans port public : `VPS=deploy@<IP> scripts/tunnel.sh` → dashboard http://localhost:8080 (`/api/docs`), Grafana http://localhost:3000 |
 | Preuves | captures Jenkins / SonarQube / Grafana et rapports `docs/cassandra/resultats-*.md` |
 
 ## Code réutilisé

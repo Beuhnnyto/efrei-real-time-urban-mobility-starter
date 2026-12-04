@@ -19,7 +19,7 @@ flowchart LR
     end
     API[voltaire-api<br/>FastAPI x2]
     DASH[voltaire-dashboard<br/>React + nginx x2]
-    ING[Ingress Traefik]
+    ING[Tunnel SSH + port-forward<br/>aucun port public]
   end
 
   subgraph "namespace voltaire-monitoring"
@@ -33,8 +33,8 @@ flowchart LR
   CRON -- snapshots --> CASS
   PG --> API
   CASS --> API
-  ING -- / --> DASH -- /api --> API
-  ING -- /grafana --> GRAF
+  ING --> DASH -- /api --> API
+  ING --> GRAF
   API -- /metrics --> PROM
 ```
 
