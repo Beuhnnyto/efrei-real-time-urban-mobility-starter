@@ -49,7 +49,21 @@ def _timed(fn: Callable[[], list[Any]]) -> tuple[list[Any] | None, float, str | 
         rows = fn()
         return rows, (time.perf_counter() - start) * 1000, None
     except Exception as exc:  # noqa: BLE001 - l'échec EST le résultat observé
-        return None, (time.perf_counter() - start) * 1000, f"{type(exc).__name__}: {exc}"[:160]
+        return None, (time.perf_counter() - start) * 1000, describe_error(exc)
+
+
+def describe_error(exc: Exception) -> str:
+    """Résumé lisible : ``Unavailable (requis 3, vivants 2)`` plutôt que le message brut."""
+    name = type(exc).__name__
+    required = getattr(exc, "required_replicas", None)
+    alive = getattr(exc, "alive_replicas", None)
+    if required is not None and alive is not None:
+        return f"{name} (requis {required}, vivants {alive})"
+    expected = getattr(exc, "required_responses", None)
+    received = getattr(exc, "received_responses", None)
+    if expected is not None and received is not None:
+        return f"{name} (requis {expected}, réponses {received})"
+    return f"{name}: {exc}"[:120]
 
 
 def run_matrix(

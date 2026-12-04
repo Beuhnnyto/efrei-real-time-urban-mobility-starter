@@ -4,7 +4,7 @@ import pytest
 
 from voltaire import cli
 from voltaire.config import Settings
-from voltaire.lab.consistency import Trial, run_matrix, to_markdown
+from voltaire.lab.consistency import Trial, describe_error, run_matrix, to_markdown
 
 # ---------------------------------------------------------------- config
 
@@ -159,3 +159,13 @@ def test_markdown_report():
     assert "1/2" in report and "b DOWN" in report
     assert "❌ échec" in report and "Unavailable / x" in report
     assert "| oui |" in report
+
+
+def test_describe_error_variants():
+    from cassandra import ReadTimeout, Unavailable
+
+    unavailable = Unavailable("x", consistency=6, required_replicas=3, alive_replicas=2)
+    assert describe_error(unavailable) == "Unavailable (requis 3, vivants 2)"
+    timeout = ReadTimeout("x", consistency=6, required_responses=2, received_responses=1)
+    assert describe_error(timeout) == "ReadTimeout (requis 2, réponses 1)"
+    assert describe_error(RuntimeError("boom")) == "RuntimeError: boom"
