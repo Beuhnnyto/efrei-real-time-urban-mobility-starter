@@ -52,7 +52,7 @@ export function DistributionCharts({ overview }) {
           <XAxis dataKey="label" {...AXIS} interval={0} angle={-30} textAnchor="end" height={45} />
           <YAxis {...AXIS} allowDecimals={false} />
           <Tooltip {...TOOLTIP} formatter={(v) => [v, "véhicules"]} />
-          <Bar dataKey="count" radius={[4, 4, 0, 0]}>
+          <Bar isAnimationActive={false} dataKey="count" radius={[4, 4, 0, 0]}>
             {overview.battery_distribution.map((b) => <Cell key={b.label} fill={LEVEL_COLORS[b.level]} />)}
           </Bar>
         </BarChart>
@@ -64,14 +64,14 @@ export function DistributionCharts({ overview }) {
           <XAxis dataKey="label" {...AXIS} interval={0} angle={-30} textAnchor="end" height={45} />
           <YAxis {...AXIS} allowDecimals={false} />
           <Tooltip {...TOOLTIP} formatter={(v) => [v, "véhicules"]} />
-          <Bar dataKey="count" fill="#5aa9ff" radius={[4, 4, 0, 0]} />
+          <Bar isAnimationActive={false} dataKey="count" fill="#5aa9ff" radius={[4, 4, 0, 0]} />
         </BarChart>
       </ChartCard>
 
       <ChartCard title="Répartition des statuts" sub="Désactivé prime sur réservé">
         <PieChart>
           <Tooltip {...TOOLTIP} />
-          <Pie data={statuses} dataKey="count" nameKey="label" innerRadius="55%" outerRadius="80%"
+          <Pie isAnimationActive={false} data={statuses} dataKey="count" nameKey="label" innerRadius="55%" outerRadius="80%"
                paddingAngle={2} stroke="#111925" label={({ label, count }) => (count ? `${label} ${count}` : "")}>
             {statuses.map((s) => <Cell key={s.status} fill={STATUS_COLORS[s.status]} />)}
           </Pie>
@@ -103,7 +103,7 @@ export function HistoryCharts({ points, error }) {
           <XAxis dataKey="time" {...AXIS} minTickGap={30} />
           <YAxis {...AXIS} domain={["auto", "auto"]} />
           <Tooltip {...TOOLTIP} />
-          <Line type="monotone" dataKey="avg_battery_pct" name="Batterie moy. (%)" stroke="#e8ff5a"
+          <Line isAnimationActive={false} type="monotone" dataKey="avg_battery_pct" name="Batterie moy. (%)" stroke="#e8ff5a"
                 dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
@@ -114,7 +114,7 @@ export function HistoryCharts({ points, error }) {
           <XAxis dataKey="time" {...AXIS} minTickGap={30} />
           <YAxis {...AXIS} allowDecimals={false} />
           <Tooltip {...TOOLTIP} />
-          <Line type="stepAfter" dataKey="critical" name="Critiques" stroke={LEVEL_COLORS.critical}
+          <Line isAnimationActive={false} type="stepAfter" dataKey="critical" name="Critiques" stroke={LEVEL_COLORS.critical}
                 dot={false} strokeWidth={2} />
         </LineChart>
       </ChartCard>
@@ -126,9 +126,9 @@ export function HistoryCharts({ points, error }) {
           <YAxis yAxisId="left" {...AXIS} domain={["auto", "auto"]} />
           <YAxis yAxisId="right" orientation="right" {...AXIS} />
           <Tooltip {...TOOLTIP} />
-          <Area yAxisId="right" type="monotone" dataKey="precipitation_mm" name="Pluie (mm)"
+          <Area isAnimationActive={false} yAxisId="right" type="monotone" dataKey="precipitation_mm" name="Pluie (mm)"
                 fill="#5aa9ff" fillOpacity={0.25} stroke="#5aa9ff" />
-          <Line yAxisId="left" type="monotone" dataKey="available" name="Disponibles"
+          <Line isAnimationActive={false} yAxisId="left" type="monotone" dataKey="available" name="Disponibles"
                 stroke={LEVEL_COLORS.ok} dot={false} strokeWidth={2} />
         </ComposedChart>
       </ChartCard>
