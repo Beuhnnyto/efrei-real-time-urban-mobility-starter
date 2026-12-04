@@ -165,10 +165,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Clé SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           install -d -m 700 ~/.ssh
-          echo "${{ secrets.VPS_SSH_KEY }}" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          echo "${{ secrets.VPS_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          # Retours chariot retirés et saut de ligne final garanti : un secret collé depuis un
+          # éditeur ou un navigateur les perd ou en ajoute souvent (« error in libcrypto »)
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          if ! ssh-keygen -y -f ~/.ssh/id_ed25519 > /dev/null; then
+            echo "::error::Le secret VPS_SSH_KEY n'est pas une clé privée valide : recolle la sortie complète de « cat ~/.ssh/voltaire_gha », lignes BEGIN et END comprises."
+            exit 1
+          fi
       - name: Copier manifests et scripts sur le VPS
         run: |
           ssh "$VPS" 'rm -rf ~/voltaire && mkdir -p ~/voltaire'
