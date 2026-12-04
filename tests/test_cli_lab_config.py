@@ -169,3 +169,7 @@ def test_describe_error_variants():
     timeout = ReadTimeout("x", consistency=6, required_responses=2, received_responses=1)
     assert describe_error(timeout) == "ReadTimeout (requis 2, réponses 1)"
     assert describe_error(RuntimeError("boom")) == "RuntimeError: boom"
+    from cassandra.cluster import NoHostAvailable
+
+    wrapped = NoHostAvailable("all failed", {"10.0.0.1:9042": unavailable})
+    assert describe_error(wrapped) == "NoHostAvailable ← Unavailable (requis 3, vivants 2)"

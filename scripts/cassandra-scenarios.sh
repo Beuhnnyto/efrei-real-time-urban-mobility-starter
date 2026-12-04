@@ -15,10 +15,11 @@ k() { kubectl -n "$NS" "$@"; }
 # Affiche la commande puis sa sortie dans un bloc de code
 run() { echo '```console'; echo "\$ $*"; "$@" 2>&1 || echo "(code retour $?)"; echo '```'; echo; }
 cql() { k exec "$1" -c cassandra -- cqlsh -e "$2"; }
-lab() { k exec deploy/voltaire-api -c api -- voltaire lab --label "$1" --probe "$RUN_ID-$2"; }
-down_count() { k exec cassandra-0 -c cassandra -- nodetool status 2>/dev/null | grep -c '^DN' || true; }
+# Les journaux du driver (stderr) restent hors du rapport
+lab() { k exec deploy/voltaire-api -c api -- env LOG_LEVEL=ERROR voltaire lab --label "$1" --probe "$RUN_ID-$2" 2>/dev/null; }
+down_count() { k exec "${2:-cassandra-0}" -c cassandra -- nodetool status 2>/dev/null | grep -c '^DN' || true; }
 wait_down() {
-  for _ in $(seq 1 40); do [[ "$(down_count)" == "$1" ]] && return 0; sleep 5; done
+  for _ in $(seq 1 40); do [[ "$(down_count "$1" "${2:-cassandra-0}")" == "$1" ]] && return 0; sleep 5; done
   echo "!! $1 nœud(s) DOWN attendu(s), état actuel : $(down_count)"; return 1
 }
 scale() {
@@ -87,26 +88,51 @@ echo
 scale 3
 run k exec cassandra-0 -c cassandra -- nodetool status voltaire
 
-echo "## Scénario 5 — cohérence : lecture périmée puis réparation"
+echo "## Scénario 5 — cohérence : lecture périmée puis read repair"
 echo
-echo "Démonstration contrôlée : hinted handoff désactivé pour empêcher le rattrapage automatique."
+echo "Démonstration contrôlée en 3 temps sur la sonde \`$RUN_ID-s5\` :"
+echo "1. v1 écrit en ALL ; cassandra-2 arrêté ; v2 écrit en ONE avec hinted handoff désactivé"
+echo "   (cassandra-2 ne recevra jamais v2 par rattrapage automatique) ;"
+echo "2. cassandra-2 revient ; ses pairs sont isolés (\`nodetool disablegossip\`) pour qu'il ne"
+echo "   puisse lire QUE sa propre copie ;"
+echo "3. lecture QUORUM (cluster complet) puis nouvelle lecture isolée."
 echo
 KEY="'$RUN_ID-s5'"
+SELECT="SELECT value, writetime(value) FROM voltaire.consistency_lab WHERE probe = $KEY AND attempt = 0;"
+isolate() {   # isole cassandra-0 et cassandra-1 du point de vue de cassandra-2
+  for n in 0 1; do k exec "cassandra-$n" -c cassandra -- nodetool disablegossip; done
+  wait_down 2 cassandra-2
+}
+rejoin() {
+  for n in 0 1; do k exec "cassandra-$n" -c cassandra -- nodetool enablegossip; done
+  wait_down 0 cassandra-2
+  sleep 10
+}
 run cql cassandra-0 "CONSISTENCY ALL; INSERT INTO voltaire.consistency_lab (probe, attempt, value, written_with) VALUES ($KEY, 0, 'v1', 'ALL');"
 for n in 0 1; do run k exec "cassandra-$n" -c cassandra -- nodetool disablehandoff; done
 scale 2
 run cql cassandra-0 "CONSISTENCY ONE; INSERT INTO voltaire.consistency_lab (probe, attempt, value, written_with) VALUES ($KEY, 0, 'v2', 'ONE');"
+run cql cassandra-0 "CONSISTENCY ONE; $SELECT"
 scale 3
 for n in 0 1; do run k exec "cassandra-$n" -c cassandra -- nodetool enablehandoff; done
-echo "Lecture en ONE avec cassandra-2 comme coordinateur (réplica qui a manqué v2) :"
+
+echo "**a) cassandra-2 isolé, lecture ONE** (seule sa copie est lisible) :"
 echo
-run cql cassandra-2 "CONSISTENCY ONE; SELECT value, writetime(value) FROM voltaire.consistency_lab WHERE probe = $KEY AND attempt = 0;"
-echo "Lecture en QUORUM (2 réplicas comparés, le plus récent gagne, read repair) :"
+isolate
+run k exec cassandra-2 -c cassandra -- nodetool status voltaire
+run cql cassandra-2 "CONSISTENCY ONE; $SELECT"
+rejoin
+
+echo "**b) cluster complet, lecture QUORUM coordonnée par cassandra-2** (2 réplicas comparés, le plus récent gagne, read repair) :"
 echo
-run cql cassandra-2 "CONSISTENCY QUORUM; SELECT value, writetime(value) FROM voltaire.consistency_lab WHERE probe = $KEY AND attempt = 0;"
-echo "Nouvelle lecture en ONE après le read repair :"
+run cql cassandra-2 "CONSISTENCY QUORUM; $SELECT"
+
+echo "**c) cassandra-2 de nouveau isolé, lecture ONE** (sa copie a-t-elle été réparée ?) :"
 echo
-run cql cassandra-2 "CONSISTENCY ONE; SELECT value, writetime(value) FROM voltaire.consistency_lab WHERE probe = $KEY AND attempt = 0;"
+isolate
+run cql cassandra-2 "CONSISTENCY ONE; $SELECT"
+rejoin
+
 lab "Scénario 5 — matrice W x R sur cluster rétabli" s5
 echo
 echo "_Fin de campagne : $(date '+%Y-%m-%d %H:%M:%S')_"

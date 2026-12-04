@@ -54,6 +54,10 @@ def _timed(fn: Callable[[], list[Any]]) -> tuple[list[Any] | None, float, str | 
 
 def describe_error(exc: Exception) -> str:
     """Résumé lisible : ``Unavailable (requis 3, vivants 2)`` plutôt que le message brut."""
+    inner = getattr(exc, "errors", None)
+    if isinstance(inner, dict) and inner:
+        # NoHostAvailable enveloppe l'erreur réelle renvoyée par chaque coordinateur essayé
+        return f"{type(exc).__name__} ← {describe_error(next(iter(inner.values())))}"
     name = type(exc).__name__
     required = getattr(exc, "required_replicas", None)
     alive = getattr(exc, "alive_replicas", None)
